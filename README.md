@@ -2,6 +2,8 @@
 
 Remote ephemeral sandboxed shell environment on Cloud Run.
 
+![ASCIInema demo](./demo.gif)
+
 Connects to a Cloud Run service over gRPC
 and gives you an interactive bash session with a PTY, or runs a
 one-shot command.
@@ -110,7 +112,7 @@ Cloud Run environments have no persistent storage, and the disk is ephemeral,
 backed by an in-memory filesystem. File writes count toward the memory limit.
 When the instance OOMs, the connection is closed immediately.
 
-By default the service has 1 CPU and 512MB memory, but it can be increased
+Instances have 4 CPUs and 4Gi memory, but it can be changed
 by setting the `MEMORY` and `CPU` environment variables when running
 `deploy.sh`.
 
@@ -124,8 +126,10 @@ The default timeout is 5 minutes, but it can be increased by setting the
 `TIMEOUT` environment variable when running `deploy.sh`. The max timeout
 is 1 hour.
 
-Cloud Run pricing for the service is roughly $0.0015 per minute, or $0.09
-per hour, billed per second.
+Cloud Run pricing for the service with minimal resources is roughly $0.0015
+per minute, or $0.09 per hour, billed per second. The service costs nothing
+while it's not running. Cold start time is consistently <1 second. Connecting
+with mounted volumes may take longer if there's a lot of data to upload.
 
 ## Future Work
 

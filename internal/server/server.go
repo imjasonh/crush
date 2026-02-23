@@ -16,6 +16,7 @@ import (
 	"github.com/chainguard-dev/clog"
 	"github.com/creack/pty"
 	pb "github.com/imjasonh/crush/gen/crush/v1"
+	"github.com/imjasonh/crush/internal/firewall"
 	"github.com/imjasonh/crush/internal/volume"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -76,6 +77,12 @@ func (s *ExecServer) Exec(stream grpc.BidiStreamingServer[pb.ExecRequest, pb.Exe
 		mounts, err = receiveUploads(stream, log, start.Volumes)
 		if err != nil {
 			return err
+		}
+	}
+
+	if start.Network != nil {
+		if err := firewall.Apply(ctx, start.Network); err != nil {
+			log.Warnf("applying network policy: %v", err)
 		}
 	}
 

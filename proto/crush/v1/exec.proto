@@ -46,12 +46,20 @@ message ExecRequest {
   }
 }
 
+// NetworkPolicy restricts outbound network from the server.
+// When present, only the listed destinations are reachable.
+// An empty allow list means fully isolated (no outbound).
+message NetworkPolicy {
+  repeated string allow = 1; // hostnames, IPs, or CIDRs
+}
+
 message StartRequest {
   repeated string command = 1;
   map<string, string> env = 2;
   string working_dir = 3;
   WindowSize pty = 4;          // If set, allocate a PTY with this initial size.
   repeated VolumeMount volumes = 5; // Paths to sync bidirectionally.
+  NetworkPolicy network = 6;  // If set, restrict outbound network.
 }
 
 enum Signal {

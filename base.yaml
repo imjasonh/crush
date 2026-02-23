@@ -7,6 +7,8 @@ contents:
     - apk-tools
     - wolfi-base
     - claude
+    - iptables
+    - ip6tables
 
 archs:
   - amd64

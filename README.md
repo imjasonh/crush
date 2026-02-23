@@ -48,6 +48,47 @@ crush --service crush-xxxxx-ue.a.run.app -- ls -la
 
 Passing `-e FOO=bar` will set the environment variable `FOO` to `bar` in the remote session.
 
+### Config file (`crush.toml`)
+
+crush reads configuration from `./crush.toml` in the current directory,
+falling back to `~/.config/crush/config.toml`. See
+[`crush.toml`](./crush.toml) for a full example.
+
+#### Network allowlist
+
+Restrict outbound network access from the remote container to a list of
+hosts, IPs, or CIDRs:
+
+```toml
+[network]
+allow = [
+  "registry.npmjs.org",
+  "github.com",
+  "10.0.0.0/8",
+]
+```
+
+If `allow` is absent, the container has full network access (default).
+If `allow` is present but empty (`allow = []`), all outbound is blocked.
+Hostnames are resolved to IPs at session start. DNS and the gRPC control
+connection are always permitted.
+
+#### Environment variables
+
+Set explicit env vars or pass through values from the local environment:
+
+```toml
+[env]
+passthrough = ["LANG", "GITHUB_TOKEN"]
+
+[env.set]
+EDITOR = "vim"
+```
+
+`passthrough` inherits the named variable from the caller's environment
+(skipped if unset). `[env.set]` provides explicit key=value pairs.
+CLI `-e` flags take precedence over both.
+
 ### Volume mounts (`-v`)
 
 `-v /local/path:/remote/path` uploads local files to the remote container

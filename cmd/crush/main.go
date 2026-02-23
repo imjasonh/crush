@@ -8,7 +8,9 @@ import (
 	"strings"
 
 	"github.com/chainguard-dev/clog"
+	pb "github.com/imjasonh/crush/gen/crush/v1"
 	"github.com/imjasonh/crush/internal/client"
+	"github.com/imjasonh/crush/internal/config"
 	"github.com/imjasonh/crush/internal/repl"
 )
 
@@ -48,16 +50,34 @@ func main() {
 	flag.Var(&vols, "v", "volume mount in LOCAL:REMOTE form (repeatable)")
 	flag.Parse()
 
-	env := make(map[string]string, len(envs))
-	for _, e := range envs {
-		k, v, _ := strings.Cut(e, "=")
-		env[k] = v
-	}
-
 	var mounts []client.Mount
 	for _, v := range vols {
 		local, remote, _ := strings.Cut(v, ":")
 		mounts = append(mounts, client.Mount{LocalPath: local, RemotePath: remote})
+	}
+
+	cfg, err := config.Load()
+	if err != nil {
+		log.Fatalf("loading config: %v", err)
+	}
+
+	// Build env: config set < config passthrough < -e flags.
+	env := make(map[string]string)
+	for k, v := range cfg.Env.Set {
+		env[k] = v
+	}
+	for _, k := range cfg.Env.Passthrough {
+		if v, ok := os.LookupEnv(k); ok {
+			env[k] = v
+		}
+	}
+	for _, e := range envs {
+		k, v, _ := strings.Cut(e, "=")
+		env[k] = v
+	}
+	var network *pb.NetworkPolicy
+	if cfg.Network.Allow != nil {
+		network = &pb.NetworkPolicy{Allow: cfg.Network.Allow}
 	}
 
 	if *service == "" {
@@ -80,14 +100,14 @@ func main() {
 	args := flag.Args()
 	if len(args) == 0 {
 		// REPL mode.
-		if err := repl.Run(ctx, cli, env, mounts); err != nil {
+		if err := repl.Run(ctx, cli, env, mounts, network); err != nil {
 			log.Fatalf("repl: %v", err)
 		}
 		return
 	}
 
 	// One-shot mode.
-	exitCode, err := client.Run(ctx, cli, args, env, mounts, os.Stdin, os.Stdout, os.Stderr)
+	exitCode, err := client.Run(ctx, cli, args, env, mounts, network, os.Stdin, os.Stdout, os.Stderr)
 	if err != nil {
 		log.Fatalf("exec: %v", err)
 	}

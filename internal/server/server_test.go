@@ -328,12 +328,13 @@ func TestPTYEcho(t *testing.T) {
 func TestPTYStdin(t *testing.T) {
 	requirePTY(t)
 	client := setup(t)
-	stream := startExecPTY(t, client, 24, 80, "cat")
+	// Use head -1 which exits after reading one line. Plain cat won't
+	// get EOF because ICANON is disabled on the PTY (Ctrl+D is not
+	// interpreted by the line discipline).
+	stream := startExecPTY(t, client, 24, 80, "head", "-1")
 
-	// Send input, then newline + Ctrl+D (EOF) to terminate cat.
-	// The PTY line discipline requires Ctrl+D at the start of a line.
 	if err := stream.Send(&pb.ExecRequest{
-		Request: &pb.ExecRequest_Stdin{Stdin: []byte("pty input\n\x04")},
+		Request: &pb.ExecRequest_Stdin{Stdin: []byte("pty input\n")},
 	}); err != nil {
 		t.Fatalf("sending stdin: %v", err)
 	}
@@ -343,7 +344,6 @@ func TestPTYStdin(t *testing.T) {
 	if exitCode != 0 {
 		t.Errorf("exit code = %d, want 0", exitCode)
 	}
-	// In PTY mode, input is echoed back, so we see "pty input" at least once.
 	if !strings.Contains(stdout, "pty input") {
 		t.Errorf("stdout = %q, want it to contain %q", stdout, "pty input")
 	}

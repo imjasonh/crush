@@ -1,4 +1,4 @@
-module github.com/imjasonh/clod-run
+module github.com/imjasonh/crush
 
 go 1.25.5
 

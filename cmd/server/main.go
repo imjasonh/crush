@@ -5,7 +5,7 @@ import (
 	"net"
 
 	"github.com/chainguard-dev/clog"
-	"github.com/imjasonh/clod-run/internal/server"
+	"github.com/imjasonh/crush/internal/server"
 	"github.com/sethvargo/go-envconfig"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/reflection"

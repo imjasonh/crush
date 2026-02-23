@@ -10,7 +10,7 @@ import (
 
 	"github.com/chainguard-dev/clog"
 	"github.com/creack/pty"
-	pb "github.com/imjasonh/clod-run/gen/clodrun/v1"
+	pb "github.com/imjasonh/crush/gen/crush/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"

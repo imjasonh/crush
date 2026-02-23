@@ -2,9 +2,9 @@
 // versions:
 // - protoc-gen-go-grpc v1.6.1
 // - protoc             (unknown)
-// source: clodrun/v1/exec.proto
+// source: crush/v1/exec.proto
 
-package clodrunv1
+package crushv1
 
 import (
 	context "context"
@@ -19,7 +19,7 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	ExecService_Exec_FullMethodName = "/clodrun.v1.ExecService/Exec"
+	ExecService_Exec_FullMethodName = "/crush.v1.ExecService/Exec"
 )
 
 // ExecServiceClient is the client API for ExecService service.
@@ -100,7 +100,7 @@ type ExecService_ExecServer = grpc.BidiStreamingServer[ExecRequest, ExecResponse
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
 var ExecService_ServiceDesc = grpc.ServiceDesc{
-	ServiceName: "clodrun.v1.ExecService",
+	ServiceName: "crush.v1.ExecService",
 	HandlerType: (*ExecServiceServer)(nil),
 	Methods:     []grpc.MethodDesc{},
 	Streams: []grpc.StreamDesc{
@@ -111,5 +111,5 @@ var ExecService_ServiceDesc = grpc.ServiceDesc{
 			ClientStreams: true,
 		},
 	},
-	Metadata: "clodrun/v1/exec.proto",
+	Metadata: "crush/v1/exec.proto",
 }

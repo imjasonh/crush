@@ -8,7 +8,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	pb "github.com/imjasonh/clod-run/gen/clodrun/v1"
+	pb "github.com/imjasonh/crush/gen/crush/v1"
 	"golang.org/x/term"
 )
 

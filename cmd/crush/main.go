@@ -7,20 +7,20 @@ import (
 	"os"
 
 	"github.com/chainguard-dev/clog"
-	"github.com/imjasonh/clod-run/internal/client"
-	"github.com/imjasonh/clod-run/internal/repl"
+	"github.com/imjasonh/crush/internal/client"
+	"github.com/imjasonh/crush/internal/repl"
 )
 
 func main() {
 	ctx := context.Background()
 	log := clog.FromContext(ctx)
 
-	service := flag.String("service", os.Getenv("GRUN_SERVICE"), "Cloud Run service host:port (or set GRUN_SERVICE)")
+	service := flag.String("service", os.Getenv("CRUSH_SERVICE"), "Cloud Run service host:port (or set CRUSH_SERVICE)")
 	insecure := flag.Bool("insecure", false, "disable TLS and auth (for local testing)")
 	flag.Parse()
 
 	if *service == "" {
-		fmt.Fprintln(os.Stderr, "error: --service or GRUN_SERVICE is required")
+		fmt.Fprintln(os.Stderr, "error: --service or CRUSH_SERVICE is required")
 		flag.Usage()
 		os.Exit(1)
 	}

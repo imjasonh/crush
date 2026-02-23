@@ -1,8 +1,8 @@
 syntax = "proto3";
 
-package clodrun.v1;
+package crush.v1;
 
-option go_package = "github.com/imjasonh/clod-run/gen/clodrun/v1;clodrunv1";
+option go_package = "github.com/imjasonh/crush/gen/crush/v1;crushv1";
 
 service ExecService {
   rpc Exec(stream ExecRequest) returns (stream ExecResponse);

@@ -1,0 +1,10 @@
+contents:
+  repositories:
+    - https://apk.cgr.dev/chainguard
+  packages:
+    - bash
+    - apk-tools
+    - wolfi-base
+
+archs:
+  - amd64

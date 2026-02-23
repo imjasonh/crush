@@ -2,11 +2,14 @@ package server
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/chainguard-dev/clog"
 	"github.com/creack/pty"
@@ -66,6 +69,16 @@ func (s *ExecServer) Exec(stream grpc.BidiStreamingServer[pb.ExecRequest, pb.Exe
 		cmd.Env = os.Environ()
 		for k, v := range start.Env {
 			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+	}
+
+	if s := os.Getenv("CLOUD_RUN_TIMEOUT_SECONDS"); s != "" {
+		if secs, err := strconv.Atoi(s); err == nil {
+			deadline := time.Now().Add(time.Duration(secs) * time.Second)
+			if cmd.Env == nil {
+				cmd.Env = os.Environ()
+			}
+			cmd.Env = append(cmd.Env, fmt.Sprintf("CRUSH_DEADLINE=%d", deadline.Unix()))
 		}
 	}
 

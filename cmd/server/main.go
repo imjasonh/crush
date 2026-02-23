@@ -2,7 +2,11 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net"
+	"os"
+	"strconv"
+	"time"
 
 	"github.com/chainguard-dev/clog"
 	"github.com/imjasonh/crush/internal/server"
@@ -16,6 +20,17 @@ type config struct {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "remaining" {
+		if s := os.Getenv("CRUSH_DEADLINE"); s != "" {
+			if unix, err := strconv.ParseInt(s, 10, 64); err == nil {
+				if rem := time.Until(time.Unix(unix, 0)).Truncate(time.Second); rem > 0 {
+					fmt.Printf("%s ", rem)
+				}
+			}
+		}
+		return
+	}
+
 	ctx := context.Background()
 	log := clog.FromContext(ctx)
 

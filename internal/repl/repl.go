@@ -38,7 +38,7 @@ func Run(ctx context.Context, cli pb.ExecServiceClient) error {
 	// Start a shell on the remote with a PTY.
 	env := map[string]string{
 		"TERM": os.Getenv("TERM"),
-		"PS1":  "\\w \\$ ",
+		"PS1":  `\w $(/ko-app/server remaining)\$ `,
 	}
 	if env["TERM"] == "" {
 		env["TERM"] = "xterm"

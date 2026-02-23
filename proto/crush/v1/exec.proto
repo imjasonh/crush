@@ -13,12 +13,36 @@ message WindowSize {
   uint32 cols = 2;
 }
 
+// VolumeMount declares a remote path that the client will populate via
+// upload FileChunks before the command starts. The server and client
+// sync file changes bidirectionally every 500ms during the session.
+message VolumeMount {
+  string remote_path = 1;
+}
+
+// FileChunk carries tar-encoded file data and/or a list of deleted paths.
+// Used in both directions: client→server (upload) and server→client (download).
+//
+// The mount_id field identifies which VolumeMount this chunk belongs to,
+// as the string index into the StartRequest.volumes list (e.g. "0", "1").
+//
+// On eof=true, the receiver extracts the tar data and removes the deleted
+// files, then updates its mtime snapshot to avoid echoing the same changes
+// back (bounce-back prevention).
+message FileChunk {
+  string mount_id = 1;    // index into StartRequest.volumes
+  bytes data = 2;         // tar stream (may be empty if only deletions)
+  bool eof = 3;           // last chunk for this transfer
+  repeated string deleted = 4; // relative paths removed since last sync
+}
+
 message ExecRequest {
   oneof request {
     StartRequest start = 1;
     bytes stdin = 2;
     Signal signal = 3;
     WindowSize resize = 4;
+    FileChunk upload = 5;  // client→server file sync (initial + incremental)
   }
 }
 
@@ -26,7 +50,8 @@ message StartRequest {
   repeated string command = 1;
   map<string, string> env = 2;
   string working_dir = 3;
-  WindowSize pty = 4; // If set, allocate a PTY with this initial size.
+  WindowSize pty = 4;          // If set, allocate a PTY with this initial size.
+  repeated VolumeMount volumes = 5; // Paths to sync bidirectionally.
 }
 
 enum Signal {
@@ -41,6 +66,7 @@ message ExecResponse {
     bytes stdout = 1;
     bytes stderr = 2;
     ExitStatus exit_status = 3;
+    FileChunk download = 4;  // server→client file sync (incremental + final)
   }
 }
 

@@ -5,19 +5,60 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/chainguard-dev/clog"
 	"github.com/imjasonh/crush/internal/client"
 	"github.com/imjasonh/crush/internal/repl"
 )
 
+// envFlags collects repeated -e KEY=VALUE flags.
+type envFlags []string
+
+func (e *envFlags) String() string { return strings.Join(*e, ", ") }
+func (e *envFlags) Set(v string) error {
+	if !strings.Contains(v, "=") {
+		return fmt.Errorf("expected KEY=VALUE, got %q", v)
+	}
+	*e = append(*e, v)
+	return nil
+}
+
+// volumeFlags collects repeated -v local:remote flags.
+type volumeFlags []string
+
+func (f *volumeFlags) String() string { return strings.Join(*f, ", ") }
+func (f *volumeFlags) Set(v string) error {
+	if !strings.Contains(v, ":") {
+		return fmt.Errorf("expected LOCAL:REMOTE, got %q", v)
+	}
+	*f = append(*f, v)
+	return nil
+}
+
 func main() {
 	ctx := context.Background()
 	log := clog.FromContext(ctx)
 
+	var envs envFlags
+	var vols volumeFlags
 	service := flag.String("service", os.Getenv("CRUSH_SERVICE"), "Cloud Run service host:port (or set CRUSH_SERVICE)")
 	insecure := flag.Bool("insecure", false, "disable TLS and auth (for local testing)")
+	flag.Var(&envs, "e", "environment variable in KEY=VALUE form (repeatable)")
+	flag.Var(&vols, "v", "volume mount in LOCAL:REMOTE form (repeatable)")
 	flag.Parse()
+
+	env := make(map[string]string, len(envs))
+	for _, e := range envs {
+		k, v, _ := strings.Cut(e, "=")
+		env[k] = v
+	}
+
+	var mounts []client.Mount
+	for _, v := range vols {
+		local, remote, _ := strings.Cut(v, ":")
+		mounts = append(mounts, client.Mount{LocalPath: local, RemotePath: remote})
+	}
 
 	if *service == "" {
 		fmt.Fprintln(os.Stderr, "error: --service or CRUSH_SERVICE is required")
@@ -39,14 +80,14 @@ func main() {
 	args := flag.Args()
 	if len(args) == 0 {
 		// REPL mode.
-		if err := repl.Run(ctx, cli); err != nil {
+		if err := repl.Run(ctx, cli, env, mounts); err != nil {
 			log.Fatalf("repl: %v", err)
 		}
 		return
 	}
 
 	// One-shot mode.
-	exitCode, err := client.Run(ctx, cli, args, os.Stdin, os.Stdout, os.Stderr)
+	exitCode, err := client.Run(ctx, cli, args, env, mounts, os.Stdin, os.Stdout, os.Stderr)
 	if err != nil {
 		log.Fatalf("exec: %v", err)
 	}

@@ -125,6 +125,130 @@ func (x *WindowSize) GetCols() uint32 {
 	return 0
 }
 
+// VolumeMount declares a remote path that the client will populate via
+// upload FileChunks before the command starts. The server and client
+// sync file changes bidirectionally every 500ms during the session.
+type VolumeMount struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RemotePath    string                 `protobuf:"bytes,1,opt,name=remote_path,json=remotePath,proto3" json:"remote_path,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VolumeMount) Reset() {
+	*x = VolumeMount{}
+	mi := &file_crush_v1_exec_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VolumeMount) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VolumeMount) ProtoMessage() {}
+
+func (x *VolumeMount) ProtoReflect() protoreflect.Message {
+	mi := &file_crush_v1_exec_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VolumeMount.ProtoReflect.Descriptor instead.
+func (*VolumeMount) Descriptor() ([]byte, []int) {
+	return file_crush_v1_exec_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *VolumeMount) GetRemotePath() string {
+	if x != nil {
+		return x.RemotePath
+	}
+	return ""
+}
+
+// FileChunk carries tar-encoded file data and/or a list of deleted paths.
+// Used in both directions: client→server (upload) and server→client (download).
+//
+// The mount_id field identifies which VolumeMount this chunk belongs to,
+// as the string index into the StartRequest.volumes list (e.g. "0", "1").
+//
+// On eof=true, the receiver extracts the tar data and removes the deleted
+// files, then updates its mtime snapshot to avoid echoing the same changes
+// back (bounce-back prevention).
+type FileChunk struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	MountId       string                 `protobuf:"bytes,1,opt,name=mount_id,json=mountId,proto3" json:"mount_id,omitempty"` // index into StartRequest.volumes
+	Data          []byte                 `protobuf:"bytes,2,opt,name=data,proto3" json:"data,omitempty"`                      // tar stream (may be empty if only deletions)
+	Eof           bool                   `protobuf:"varint,3,opt,name=eof,proto3" json:"eof,omitempty"`                       // last chunk for this transfer
+	Deleted       []string               `protobuf:"bytes,4,rep,name=deleted,proto3" json:"deleted,omitempty"`                // relative paths removed since last sync
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FileChunk) Reset() {
+	*x = FileChunk{}
+	mi := &file_crush_v1_exec_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FileChunk) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FileChunk) ProtoMessage() {}
+
+func (x *FileChunk) ProtoReflect() protoreflect.Message {
+	mi := &file_crush_v1_exec_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FileChunk.ProtoReflect.Descriptor instead.
+func (*FileChunk) Descriptor() ([]byte, []int) {
+	return file_crush_v1_exec_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *FileChunk) GetMountId() string {
+	if x != nil {
+		return x.MountId
+	}
+	return ""
+}
+
+func (x *FileChunk) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *FileChunk) GetEof() bool {
+	if x != nil {
+		return x.Eof
+	}
+	return false
+}
+
+func (x *FileChunk) GetDeleted() []string {
+	if x != nil {
+		return x.Deleted
+	}
+	return nil
+}
+
 type ExecRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Request:
@@ -133,6 +257,7 @@ type ExecRequest struct {
 	//	*ExecRequest_Stdin
 	//	*ExecRequest_Signal
 	//	*ExecRequest_Resize
+	//	*ExecRequest_Upload
 	Request       isExecRequest_Request `protobuf_oneof:"request"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -140,7 +265,7 @@ type ExecRequest struct {
 
 func (x *ExecRequest) Reset() {
 	*x = ExecRequest{}
-	mi := &file_crush_v1_exec_proto_msgTypes[1]
+	mi := &file_crush_v1_exec_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -152,7 +277,7 @@ func (x *ExecRequest) String() string {
 func (*ExecRequest) ProtoMessage() {}
 
 func (x *ExecRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_crush_v1_exec_proto_msgTypes[1]
+	mi := &file_crush_v1_exec_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -165,7 +290,7 @@ func (x *ExecRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExecRequest.ProtoReflect.Descriptor instead.
 func (*ExecRequest) Descriptor() ([]byte, []int) {
-	return file_crush_v1_exec_proto_rawDescGZIP(), []int{1}
+	return file_crush_v1_exec_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *ExecRequest) GetRequest() isExecRequest_Request {
@@ -211,6 +336,15 @@ func (x *ExecRequest) GetResize() *WindowSize {
 	return nil
 }
 
+func (x *ExecRequest) GetUpload() *FileChunk {
+	if x != nil {
+		if x, ok := x.Request.(*ExecRequest_Upload); ok {
+			return x.Upload
+		}
+	}
+	return nil
+}
+
 type isExecRequest_Request interface {
 	isExecRequest_Request()
 }
@@ -231,6 +365,10 @@ type ExecRequest_Resize struct {
 	Resize *WindowSize `protobuf:"bytes,4,opt,name=resize,proto3,oneof"`
 }
 
+type ExecRequest_Upload struct {
+	Upload *FileChunk `protobuf:"bytes,5,opt,name=upload,proto3,oneof"` // client→server file sync (initial + incremental)
+}
+
 func (*ExecRequest_Start) isExecRequest_Request() {}
 
 func (*ExecRequest_Stdin) isExecRequest_Request() {}
@@ -239,19 +377,22 @@ func (*ExecRequest_Signal) isExecRequest_Request() {}
 
 func (*ExecRequest_Resize) isExecRequest_Request() {}
 
+func (*ExecRequest_Upload) isExecRequest_Request() {}
+
 type StartRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Command       []string               `protobuf:"bytes,1,rep,name=command,proto3" json:"command,omitempty"`
 	Env           map[string]string      `protobuf:"bytes,2,rep,name=env,proto3" json:"env,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	WorkingDir    string                 `protobuf:"bytes,3,opt,name=working_dir,json=workingDir,proto3" json:"working_dir,omitempty"`
-	Pty           *WindowSize            `protobuf:"bytes,4,opt,name=pty,proto3" json:"pty,omitempty"` // If set, allocate a PTY with this initial size.
+	Pty           *WindowSize            `protobuf:"bytes,4,opt,name=pty,proto3" json:"pty,omitempty"`         // If set, allocate a PTY with this initial size.
+	Volumes       []*VolumeMount         `protobuf:"bytes,5,rep,name=volumes,proto3" json:"volumes,omitempty"` // Paths to sync bidirectionally.
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StartRequest) Reset() {
 	*x = StartRequest{}
-	mi := &file_crush_v1_exec_proto_msgTypes[2]
+	mi := &file_crush_v1_exec_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -263,7 +404,7 @@ func (x *StartRequest) String() string {
 func (*StartRequest) ProtoMessage() {}
 
 func (x *StartRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_crush_v1_exec_proto_msgTypes[2]
+	mi := &file_crush_v1_exec_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -276,7 +417,7 @@ func (x *StartRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartRequest.ProtoReflect.Descriptor instead.
 func (*StartRequest) Descriptor() ([]byte, []int) {
-	return file_crush_v1_exec_proto_rawDescGZIP(), []int{2}
+	return file_crush_v1_exec_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *StartRequest) GetCommand() []string {
@@ -307,6 +448,13 @@ func (x *StartRequest) GetPty() *WindowSize {
 	return nil
 }
 
+func (x *StartRequest) GetVolumes() []*VolumeMount {
+	if x != nil {
+		return x.Volumes
+	}
+	return nil
+}
+
 type ExecResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Response:
@@ -314,6 +462,7 @@ type ExecResponse struct {
 	//	*ExecResponse_Stdout
 	//	*ExecResponse_Stderr
 	//	*ExecResponse_ExitStatus
+	//	*ExecResponse_Download
 	Response      isExecResponse_Response `protobuf_oneof:"response"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -321,7 +470,7 @@ type ExecResponse struct {
 
 func (x *ExecResponse) Reset() {
 	*x = ExecResponse{}
-	mi := &file_crush_v1_exec_proto_msgTypes[3]
+	mi := &file_crush_v1_exec_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -333,7 +482,7 @@ func (x *ExecResponse) String() string {
 func (*ExecResponse) ProtoMessage() {}
 
 func (x *ExecResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_crush_v1_exec_proto_msgTypes[3]
+	mi := &file_crush_v1_exec_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -346,7 +495,7 @@ func (x *ExecResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExecResponse.ProtoReflect.Descriptor instead.
 func (*ExecResponse) Descriptor() ([]byte, []int) {
-	return file_crush_v1_exec_proto_rawDescGZIP(), []int{3}
+	return file_crush_v1_exec_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *ExecResponse) GetResponse() isExecResponse_Response {
@@ -383,6 +532,15 @@ func (x *ExecResponse) GetExitStatus() *ExitStatus {
 	return nil
 }
 
+func (x *ExecResponse) GetDownload() *FileChunk {
+	if x != nil {
+		if x, ok := x.Response.(*ExecResponse_Download); ok {
+			return x.Download
+		}
+	}
+	return nil
+}
+
 type isExecResponse_Response interface {
 	isExecResponse_Response()
 }
@@ -399,11 +557,17 @@ type ExecResponse_ExitStatus struct {
 	ExitStatus *ExitStatus `protobuf:"bytes,3,opt,name=exit_status,json=exitStatus,proto3,oneof"`
 }
 
+type ExecResponse_Download struct {
+	Download *FileChunk `protobuf:"bytes,4,opt,name=download,proto3,oneof"` // server→client file sync (incremental + final)
+}
+
 func (*ExecResponse_Stdout) isExecResponse_Response() {}
 
 func (*ExecResponse_Stderr) isExecResponse_Response() {}
 
 func (*ExecResponse_ExitStatus) isExecResponse_Response() {}
+
+func (*ExecResponse_Download) isExecResponse_Response() {}
 
 type ExitStatus struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -415,7 +579,7 @@ type ExitStatus struct {
 
 func (x *ExitStatus) Reset() {
 	*x = ExitStatus{}
-	mi := &file_crush_v1_exec_proto_msgTypes[4]
+	mi := &file_crush_v1_exec_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -427,7 +591,7 @@ func (x *ExitStatus) String() string {
 func (*ExitStatus) ProtoMessage() {}
 
 func (x *ExitStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_crush_v1_exec_proto_msgTypes[4]
+	mi := &file_crush_v1_exec_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -440,7 +604,7 @@ func (x *ExitStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExitStatus.ProtoReflect.Descriptor instead.
 func (*ExitStatus) Descriptor() ([]byte, []int) {
-	return file_crush_v1_exec_proto_rawDescGZIP(), []int{4}
+	return file_crush_v1_exec_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *ExitStatus) GetCode() int32 {
@@ -465,27 +629,38 @@ const file_crush_v1_exec_proto_rawDesc = "" +
 	"\n" +
 	"WindowSize\x12\x12\n" +
 	"\x04rows\x18\x01 \x01(\rR\x04rows\x12\x12\n" +
-	"\x04cols\x18\x02 \x01(\rR\x04cols\"\xbc\x01\n" +
+	"\x04cols\x18\x02 \x01(\rR\x04cols\".\n" +
+	"\vVolumeMount\x12\x1f\n" +
+	"\vremote_path\x18\x01 \x01(\tR\n" +
+	"remotePath\"f\n" +
+	"\tFileChunk\x12\x19\n" +
+	"\bmount_id\x18\x01 \x01(\tR\amountId\x12\x12\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\x12\x10\n" +
+	"\x03eof\x18\x03 \x01(\bR\x03eof\x12\x18\n" +
+	"\adeleted\x18\x04 \x03(\tR\adeleted\"\xeb\x01\n" +
 	"\vExecRequest\x12.\n" +
 	"\x05start\x18\x01 \x01(\v2\x16.crush.v1.StartRequestH\x00R\x05start\x12\x16\n" +
 	"\x05stdin\x18\x02 \x01(\fH\x00R\x05stdin\x12*\n" +
 	"\x06signal\x18\x03 \x01(\x0e2\x10.crush.v1.SignalH\x00R\x06signal\x12.\n" +
-	"\x06resize\x18\x04 \x01(\v2\x14.crush.v1.WindowSizeH\x00R\x06resizeB\t\n" +
-	"\arequest\"\xdc\x01\n" +
+	"\x06resize\x18\x04 \x01(\v2\x14.crush.v1.WindowSizeH\x00R\x06resize\x12-\n" +
+	"\x06upload\x18\x05 \x01(\v2\x13.crush.v1.FileChunkH\x00R\x06uploadB\t\n" +
+	"\arequest\"\x8d\x02\n" +
 	"\fStartRequest\x12\x18\n" +
 	"\acommand\x18\x01 \x03(\tR\acommand\x121\n" +
 	"\x03env\x18\x02 \x03(\v2\x1f.crush.v1.StartRequest.EnvEntryR\x03env\x12\x1f\n" +
 	"\vworking_dir\x18\x03 \x01(\tR\n" +
 	"workingDir\x12&\n" +
-	"\x03pty\x18\x04 \x01(\v2\x14.crush.v1.WindowSizeR\x03pty\x1a6\n" +
+	"\x03pty\x18\x04 \x01(\v2\x14.crush.v1.WindowSizeR\x03pty\x12/\n" +
+	"\avolumes\x18\x05 \x03(\v2\x15.crush.v1.VolumeMountR\avolumes\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x87\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xba\x01\n" +
 	"\fExecResponse\x12\x18\n" +
 	"\x06stdout\x18\x01 \x01(\fH\x00R\x06stdout\x12\x18\n" +
 	"\x06stderr\x18\x02 \x01(\fH\x00R\x06stderr\x127\n" +
 	"\vexit_status\x18\x03 \x01(\v2\x14.crush.v1.ExitStatusH\x00R\n" +
-	"exitStatusB\n" +
+	"exitStatus\x121\n" +
+	"\bdownload\x18\x04 \x01(\v2\x13.crush.v1.FileChunkH\x00R\bdownloadB\n" +
 	"\n" +
 	"\bresponse\"6\n" +
 	"\n" +
@@ -515,30 +690,35 @@ func file_crush_v1_exec_proto_rawDescGZIP() []byte {
 }
 
 var file_crush_v1_exec_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_crush_v1_exec_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_crush_v1_exec_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_crush_v1_exec_proto_goTypes = []any{
 	(Signal)(0),          // 0: crush.v1.Signal
 	(*WindowSize)(nil),   // 1: crush.v1.WindowSize
-	(*ExecRequest)(nil),  // 2: crush.v1.ExecRequest
-	(*StartRequest)(nil), // 3: crush.v1.StartRequest
-	(*ExecResponse)(nil), // 4: crush.v1.ExecResponse
-	(*ExitStatus)(nil),   // 5: crush.v1.ExitStatus
-	nil,                  // 6: crush.v1.StartRequest.EnvEntry
+	(*VolumeMount)(nil),  // 2: crush.v1.VolumeMount
+	(*FileChunk)(nil),    // 3: crush.v1.FileChunk
+	(*ExecRequest)(nil),  // 4: crush.v1.ExecRequest
+	(*StartRequest)(nil), // 5: crush.v1.StartRequest
+	(*ExecResponse)(nil), // 6: crush.v1.ExecResponse
+	(*ExitStatus)(nil),   // 7: crush.v1.ExitStatus
+	nil,                  // 8: crush.v1.StartRequest.EnvEntry
 }
 var file_crush_v1_exec_proto_depIdxs = []int32{
-	3, // 0: crush.v1.ExecRequest.start:type_name -> crush.v1.StartRequest
-	0, // 1: crush.v1.ExecRequest.signal:type_name -> crush.v1.Signal
-	1, // 2: crush.v1.ExecRequest.resize:type_name -> crush.v1.WindowSize
-	6, // 3: crush.v1.StartRequest.env:type_name -> crush.v1.StartRequest.EnvEntry
-	1, // 4: crush.v1.StartRequest.pty:type_name -> crush.v1.WindowSize
-	5, // 5: crush.v1.ExecResponse.exit_status:type_name -> crush.v1.ExitStatus
-	2, // 6: crush.v1.ExecService.Exec:input_type -> crush.v1.ExecRequest
-	4, // 7: crush.v1.ExecService.Exec:output_type -> crush.v1.ExecResponse
-	7, // [7:8] is the sub-list for method output_type
-	6, // [6:7] is the sub-list for method input_type
-	6, // [6:6] is the sub-list for extension type_name
-	6, // [6:6] is the sub-list for extension extendee
-	0, // [0:6] is the sub-list for field type_name
+	5,  // 0: crush.v1.ExecRequest.start:type_name -> crush.v1.StartRequest
+	0,  // 1: crush.v1.ExecRequest.signal:type_name -> crush.v1.Signal
+	1,  // 2: crush.v1.ExecRequest.resize:type_name -> crush.v1.WindowSize
+	3,  // 3: crush.v1.ExecRequest.upload:type_name -> crush.v1.FileChunk
+	8,  // 4: crush.v1.StartRequest.env:type_name -> crush.v1.StartRequest.EnvEntry
+	1,  // 5: crush.v1.StartRequest.pty:type_name -> crush.v1.WindowSize
+	2,  // 6: crush.v1.StartRequest.volumes:type_name -> crush.v1.VolumeMount
+	7,  // 7: crush.v1.ExecResponse.exit_status:type_name -> crush.v1.ExitStatus
+	3,  // 8: crush.v1.ExecResponse.download:type_name -> crush.v1.FileChunk
+	4,  // 9: crush.v1.ExecService.Exec:input_type -> crush.v1.ExecRequest
+	6,  // 10: crush.v1.ExecService.Exec:output_type -> crush.v1.ExecResponse
+	10, // [10:11] is the sub-list for method output_type
+	9,  // [9:10] is the sub-list for method input_type
+	9,  // [9:9] is the sub-list for extension type_name
+	9,  // [9:9] is the sub-list for extension extendee
+	0,  // [0:9] is the sub-list for field type_name
 }
 
 func init() { file_crush_v1_exec_proto_init() }
@@ -546,16 +726,18 @@ func file_crush_v1_exec_proto_init() {
 	if File_crush_v1_exec_proto != nil {
 		return
 	}
-	file_crush_v1_exec_proto_msgTypes[1].OneofWrappers = []any{
+	file_crush_v1_exec_proto_msgTypes[3].OneofWrappers = []any{
 		(*ExecRequest_Start)(nil),
 		(*ExecRequest_Stdin)(nil),
 		(*ExecRequest_Signal)(nil),
 		(*ExecRequest_Resize)(nil),
+		(*ExecRequest_Upload)(nil),
 	}
-	file_crush_v1_exec_proto_msgTypes[3].OneofWrappers = []any{
+	file_crush_v1_exec_proto_msgTypes[5].OneofWrappers = []any{
 		(*ExecResponse_Stdout)(nil),
 		(*ExecResponse_Stderr)(nil),
 		(*ExecResponse_ExitStatus)(nil),
+		(*ExecResponse_Download)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -563,7 +745,7 @@ func file_crush_v1_exec_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_crush_v1_exec_proto_rawDesc), len(file_crush_v1_exec_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   6,
+			NumMessages:   8,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

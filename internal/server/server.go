@@ -1,11 +1,13 @@
 package server
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"syscall"
@@ -14,6 +16,7 @@ import (
 	"github.com/chainguard-dev/clog"
 	"github.com/creack/pty"
 	pb "github.com/imjasonh/crush/gen/crush/v1"
+	"github.com/imjasonh/crush/internal/volume"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -33,6 +36,12 @@ type ExecServer struct {
 
 func Register(s *grpc.Server) {
 	pb.RegisterExecServiceServer(s, &ExecServer{grpcServer: s})
+}
+
+// mountInfo tracks a volume mount on the server side.
+type mountInfo struct {
+	remotePath string
+	snapshot   map[string]time.Time
 }
 
 func (s *ExecServer) Exec(stream grpc.BidiStreamingServer[pb.ExecRequest, pb.ExecResponse]) error {
@@ -61,6 +70,15 @@ func (s *ExecServer) Exec(stream grpc.BidiStreamingServer[pb.ExecRequest, pb.Exe
 
 	log.Infof("exec: %v", start.Command)
 
+	// Receive volume uploads if any volumes were requested.
+	var mounts []mountInfo
+	if len(start.Volumes) > 0 {
+		mounts, err = receiveUploads(stream, log, start.Volumes)
+		if err != nil {
+			return err
+		}
+	}
+
 	cmd := exec.CommandContext(ctx, start.Command[0], start.Command[1:]...)
 	if start.WorkingDir != "" {
 		cmd.Dir = start.WorkingDir
@@ -83,12 +101,150 @@ func (s *ExecServer) Exec(stream grpc.BidiStreamingServer[pb.ExecRequest, pb.Exe
 	}
 
 	if start.Pty != nil {
-		return s.execPTY(stream, log, cmd, start.Pty)
+		return s.execPTY(stream, log, cmd, start.Pty, mounts)
 	}
 	// Setpgid allows sending signals to the process group. Not used in
 	// PTY mode because creack/pty sets Setsid, which conflicts.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	return s.execPipes(stream, log, cmd)
+	return s.execPipes(stream, log, cmd, mounts)
+}
+
+// receiveUploads reads FileChunk upload messages from the stream until all
+// mounts have received their EOF marker. It extracts each tar to the
+// corresponding remote path and takes an mtime snapshot for later sync.
+func receiveUploads(
+	stream grpc.BidiStreamingServer[pb.ExecRequest, pb.ExecResponse],
+	log *clog.Logger,
+	volumes []*pb.VolumeMount,
+) ([]mountInfo, error) {
+	// Accumulate tar data per mount_id.
+	bufs := make(map[string]*bytes.Buffer)
+	done := make(map[string]bool)
+	for i := range volumes {
+		bufs[strconv.Itoa(i)] = &bytes.Buffer{}
+	}
+
+	for len(done) < len(volumes) {
+		req, err := stream.Recv()
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "receiving upload: %v", err)
+		}
+		upload := req.GetUpload()
+		if upload == nil {
+			return nil, status.Error(codes.InvalidArgument, "expected upload chunk during volume transfer")
+		}
+		buf, ok := bufs[upload.MountId]
+		if !ok {
+			return nil, status.Errorf(codes.InvalidArgument, "unknown mount_id %q", upload.MountId)
+		}
+		if len(upload.Data) > 0 {
+			buf.Write(upload.Data)
+		}
+		if upload.Eof {
+			done[upload.MountId] = true
+		}
+	}
+
+	// Extract each tar and snapshot mtimes.
+	mounts := make([]mountInfo, len(volumes))
+	for i, vol := range volumes {
+		id := strconv.Itoa(i)
+		dest := vol.RemotePath
+		if err := os.MkdirAll(dest, 0o755); err != nil {
+			return nil, status.Errorf(codes.Internal, "creating mount dir %s: %v", dest, err)
+		}
+		if err := volume.Unpack(bufs[id], dest); err != nil {
+			return nil, status.Errorf(codes.Internal, "extracting upload to %s: %v", dest, err)
+		}
+		log.Infof("volume %d: extracted to %s", i, dest)
+		snap, err := volume.Snapshot(dest)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "snapshotting %s: %v", dest, err)
+		}
+		mounts[i] = mountInfo{remotePath: dest, snapshot: snap}
+	}
+	return mounts, nil
+}
+
+// syncMounts checks for changed or deleted files in each mount and sends
+// download chunks to the client. It updates snapshots in place.
+func syncMounts(
+	stream grpc.BidiStreamingServer[pb.ExecRequest, pb.ExecResponse],
+	sendMu *sync.Mutex,
+	mountsMu *sync.Mutex,
+	mounts []mountInfo,
+) {
+	for i := range mounts {
+		m := &mounts[i]
+
+		mountsMu.Lock()
+		changed, err := volume.Changed(m.remotePath, m.snapshot)
+		if err != nil {
+			mountsMu.Unlock()
+			continue
+		}
+		deleted := volume.Deleted(m.remotePath, m.snapshot)
+		mountsMu.Unlock()
+
+		if len(changed) == 0 && len(deleted) == 0 {
+			continue
+		}
+
+		chunk := &pb.FileChunk{
+			MountId: strconv.Itoa(i),
+			Eof:     true,
+			Deleted: deleted,
+		}
+		if len(changed) > 0 {
+			r, err := volume.PackFiles(m.remotePath, changed)
+			if err != nil {
+				continue
+			}
+			data, err := io.ReadAll(r)
+			if err != nil {
+				continue
+			}
+			chunk.Data = data
+		}
+
+		sendMu.Lock()
+		_ = stream.Send(&pb.ExecResponse{
+			Response: &pb.ExecResponse_Download{Download: chunk},
+		})
+		sendMu.Unlock()
+
+		mountsMu.Lock()
+		snap, err := volume.Snapshot(m.remotePath)
+		if err == nil {
+			m.snapshot = snap
+		}
+		mountsMu.Unlock()
+	}
+}
+
+// handleUpload processes a mid-session upload chunk from the client:
+// extracts tar data and deletes listed files, then updates the snapshot.
+func handleUpload(chunk *pb.FileChunk, mounts []mountInfo, mu *sync.Mutex) {
+	if !chunk.Eof {
+		return
+	}
+	idx, err := strconv.Atoi(chunk.MountId)
+	if err != nil || idx >= len(mounts) {
+		return
+	}
+	m := &mounts[idx]
+	if len(chunk.Data) > 0 {
+		volume.Unpack(bytes.NewReader(chunk.Data), m.remotePath)
+	}
+	for _, rel := range chunk.Deleted {
+		os.Remove(filepath.Join(m.remotePath, rel))
+	}
+	mu.Lock()
+	snap, err := volume.Snapshot(m.remotePath)
+	if err == nil {
+		m.snapshot = snap
+	}
+	mu.Unlock()
 }
 
 func (s *ExecServer) execPTY(
@@ -96,6 +252,7 @@ func (s *ExecServer) execPTY(
 	log *clog.Logger,
 	cmd *exec.Cmd,
 	wsProto *pb.WindowSize,
+	mounts []mountInfo,
 ) error {
 	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{
 		Rows: uint16(wsProto.Rows),
@@ -107,6 +264,25 @@ func (s *ExecServer) execPTY(
 	defer ptmx.Close()
 
 	var sendMu sync.Mutex
+	var mountsMu sync.Mutex
+
+	// Periodic volume sync.
+	var stopSync chan struct{}
+	if len(mounts) > 0 {
+		stopSync = make(chan struct{})
+		go func() {
+			ticker := time.NewTicker(volume.SyncInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ticker.C:
+					syncMounts(stream, &sendMu, &mountsMu, mounts)
+				case <-stopSync:
+					return
+				}
+			}
+		}()
+	}
 
 	// Stream PTY output to client as stdout (stderr is merged in PTY mode).
 	var wg sync.WaitGroup
@@ -118,7 +294,7 @@ func (s *ExecServer) execPTY(
 		})
 	}()
 
-	// Read stdin/signals/resize from client.
+	// Read stdin/signals/resize/uploads from client.
 	go func() {
 		for {
 			req, err := stream.Recv()
@@ -147,6 +323,8 @@ func (s *ExecServer) execPTY(
 				}); err != nil {
 					log.Warnf("resizing pty: %v", err)
 				}
+			case *pb.ExecRequest_Upload:
+				handleUpload(v.Upload, mounts, &mountsMu)
 			}
 		}
 	}()
@@ -161,6 +339,12 @@ func (s *ExecServer) execPTY(
 			exitStatus.Error = err.Error()
 			exitStatus.Code = -1
 		}
+	}
+
+	// Stop periodic sync and do a final sync.
+	if stopSync != nil {
+		close(stopSync)
+		syncMounts(stream, &sendMu, &mountsMu, mounts)
 	}
 
 	sendMu.Lock()
@@ -178,6 +362,7 @@ func (s *ExecServer) execPipes(
 	stream grpc.BidiStreamingServer[pb.ExecRequest, pb.ExecResponse],
 	log *clog.Logger,
 	cmd *exec.Cmd,
+	mounts []mountInfo,
 ) error {
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -198,6 +383,25 @@ func (s *ExecServer) execPipes(
 
 	// sendMu protects concurrent sends on the stream.
 	var sendMu sync.Mutex
+	var mountsMu sync.Mutex
+
+	// Periodic volume sync.
+	var stopSync chan struct{}
+	if len(mounts) > 0 {
+		stopSync = make(chan struct{})
+		go func() {
+			ticker := time.NewTicker(volume.SyncInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ticker.C:
+					syncMounts(stream, &sendMu, &mountsMu, mounts)
+				case <-stopSync:
+					return
+				}
+			}
+		}()
+	}
 
 	// Stream stdout and stderr back to the client.
 	var wg sync.WaitGroup
@@ -215,7 +419,7 @@ func (s *ExecServer) execPipes(
 		})
 	}()
 
-	// Read stdin/signals from client in the background.
+	// Read stdin/signals/uploads from client in the background.
 	go func() {
 		defer stdin.Close()
 		for {
@@ -238,6 +442,8 @@ func (s *ExecServer) execPipes(
 						log.Warnf("sending signal %v: %v", sig, err)
 					}
 				}
+			case *pb.ExecRequest_Upload:
+				handleUpload(v.Upload, mounts, &mountsMu)
 			}
 		}
 	}()
@@ -253,6 +459,12 @@ func (s *ExecServer) execPipes(
 			exitStatus.Error = err.Error()
 			exitStatus.Code = -1
 		}
+	}
+
+	// Stop periodic sync and do a final sync.
+	if stopSync != nil {
+		close(stopSync)
+		syncMounts(stream, &sendMu, &mountsMu, mounts)
 	}
 
 	sendMu.Lock()

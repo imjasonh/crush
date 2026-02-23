@@ -44,6 +44,61 @@ crush --service crush-xxxxx-ue.a.run.app
 crush --service crush-xxxxx-ue.a.run.app -- ls -la
 ```
 
+Passing `-e FOO=bar` will set the environment variable `FOO` to `bar` in the remote session.
+
+### Volume mounts (`-v`)
+
+`-v /local/path:/remote/path` uploads local files to the remote container
+and keeps them in sync bidirectionally during the session. Multiple `-v`
+flags can be passed.
+
+```
+# Mount a directory
+crush -v ./src:/tmp/src -- make -C /tmp/src
+
+# Mount a single file
+crush -v ./config.yaml:/tmp/config.yaml -- cat /tmp/config.yaml
+
+# Interactive session with a mount
+crush -v ./project:/tmp/project
+```
+
+**How sync works:**
+
+1. On connect, the local path is tar'd and uploaded to the remote path.
+2. The command starts only after all uploads finish.
+3. During the session, both sides poll every 500ms for changes:
+   - **Remote→local:** The server detects modified or deleted files
+     (by comparing mtimes to a snapshot) and streams them back.
+   - **Local→remote:** The client does the same and streams updates
+     to the server.
+4. On command exit, the server does one final sync before sending the
+   exit status.
+
+**Conflict resolution:** There is none. If the same file is modified on
+both sides within the same 500ms window, one side's write wins
+nondeterministically (last-write-wins). For interactive use this is
+rarely an issue, but be aware of it for automated workflows.
+
+**Limitations and data loss risks:**
+
+- Sync is **poll-based** (500ms). Changes made less than 500ms before the
+  remote command exits may not be synced back. The final sync mitigates
+  this for server→client, but client→server changes during the last 500ms
+  of a session can be lost.
+- **Concurrent edits** to the same file from both sides will silently
+  overwrite. There is no merge or conflict detection.
+- Files written to the remote count toward the Cloud Run instance's
+  **memory limit** (the filesystem is tmpfs). Large mounts can cause OOM.
+- **Symlinks** are not preserved; only regular files and directories are
+  synced.
+- Sync is based on **mtime comparison**. If a file is modified without
+  updating its mtime (rare, but possible), the change will not be detected.
+
+The intended use of this tool is to mainly write files in the sandbox and
+have them synced back locally, where most of these limitations and risk are
+less severe.
+
 ## Architecture
 
 The server exposes a bidirectional gRPC streaming RPC (`ExecService.Exec`).
@@ -75,6 +130,7 @@ per hour, billed per second.
 ## Future Work
 
 - Log sessions to GCP Logging or somewhere
-- Run in multipler regions with GCLB so you always get a nearby instance
+- Run in multiple regions with GCLB so you always get a nearby instance
 - Persisted sessions to Cloud Storage or another storage service
 - Run as a less-permissioned GCP SA
+- Use fsnotify for event-driven sync instead of polling (lower latency, less CPU)

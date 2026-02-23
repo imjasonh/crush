@@ -1,15 +1,21 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/creack/pty"
 	pb "github.com/imjasonh/crush/gen/crush/v1"
+	"github.com/imjasonh/crush/internal/volume"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -68,8 +74,25 @@ func startExec(t *testing.T, client pb.ExecServiceClient, command ...string) grp
 	return stream
 }
 
+type execResult struct {
+	stdout, stderr string
+	exitCode       int32
+	downloads      map[string]*bytes.Buffer // mount_id -> tar data
+	deleted        map[string][]string      // mount_id -> deleted relative paths
+}
+
 func collectOutput(t *testing.T, stream grpc.BidiStreamingClient[pb.ExecRequest, pb.ExecResponse]) (stdout, stderr string, exitCode int32) {
 	t.Helper()
+	r := collectAll(t, stream)
+	return r.stdout, r.stderr, r.exitCode
+}
+
+func collectAll(t *testing.T, stream grpc.BidiStreamingClient[pb.ExecRequest, pb.ExecResponse]) execResult {
+	t.Helper()
+	r := execResult{
+		downloads: make(map[string]*bytes.Buffer),
+		deleted:   make(map[string][]string),
+	}
 	for {
 		resp, err := stream.Recv()
 		if err == io.EOF {
@@ -80,11 +103,20 @@ func collectOutput(t *testing.T, stream grpc.BidiStreamingClient[pb.ExecRequest,
 		}
 		switch v := resp.Response.(type) {
 		case *pb.ExecResponse_Stdout:
-			stdout += string(v.Stdout)
+			r.stdout += string(v.Stdout)
 		case *pb.ExecResponse_Stderr:
-			stderr += string(v.Stderr)
+			r.stderr += string(v.Stderr)
+		case *pb.ExecResponse_Download:
+			buf, ok := r.downloads[v.Download.MountId]
+			if !ok {
+				buf = &bytes.Buffer{}
+				r.downloads[v.Download.MountId] = buf
+			}
+			buf.Write(v.Download.Data)
+			r.deleted[v.Download.MountId] = append(r.deleted[v.Download.MountId], v.Download.Deleted...)
 		case *pb.ExecResponse_ExitStatus:
-			return stdout, stderr, v.ExitStatus.Code
+			r.exitCode = v.ExitStatus.Code
+			return r
 		}
 	}
 }
@@ -346,6 +378,374 @@ func TestPTYStdin(t *testing.T) {
 	}
 	if !strings.Contains(stdout, "pty input") {
 		t.Errorf("stdout = %q, want it to contain %q", stdout, "pty input")
+	}
+}
+
+func TestVolumeUploadAndDownload(t *testing.T) {
+	client := setup(t)
+
+	// Create a local dir with a file to upload.
+	localDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(localDir, "hello.txt"), []byte("original content"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	remoteDir := filepath.Join(t.TempDir(), "mounted")
+
+	stream, err := client.Exec(context.Background())
+	if err != nil {
+		t.Fatalf("opening exec stream: %v", err)
+	}
+
+	// Send StartRequest with a volume mount.
+	if err := stream.Send(&pb.ExecRequest{
+		Request: &pb.ExecRequest_Start{Start: &pb.StartRequest{
+			Command: []string{"sh", "-c", "echo modified > " + filepath.Join(remoteDir, "hello.txt")},
+			Volumes: []*pb.VolumeMount{{RemotePath: remoteDir}},
+		}},
+	}); err != nil {
+		t.Fatalf("sending start request: %v", err)
+	}
+
+	// Upload the local dir as a tar stream.
+	r, err := volume.Pack(localDir)
+	if err != nil {
+		t.Fatalf("packing local dir: %v", err)
+	}
+	data, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Send(&pb.ExecRequest{
+		Request: &pb.ExecRequest_Upload{Upload: &pb.FileChunk{
+			MountId: "0",
+			Data:    data,
+		}},
+	}); err != nil {
+		t.Fatalf("sending upload data: %v", err)
+	}
+	if err := stream.Send(&pb.ExecRequest{
+		Request: &pb.ExecRequest_Upload{Upload: &pb.FileChunk{
+			MountId: "0",
+			Eof:     true,
+		}},
+	}); err != nil {
+		t.Fatalf("sending upload EOF: %v", err)
+	}
+	stream.CloseSend()
+
+	// Collect output including downloads.
+	result := collectAll(t, stream)
+	if result.exitCode != 0 {
+		t.Errorf("exit code = %d, want 0 (stderr: %s)", result.exitCode, result.stderr)
+	}
+
+	// The server should have sent back a download with the modified file.
+	dlBuf, ok := result.downloads["0"]
+	if !ok {
+		t.Fatal("no download received for mount 0")
+	}
+
+	// Extract the download to a temp dir and check contents.
+	extractDir := t.TempDir()
+	if err := volume.Unpack(dlBuf, extractDir); err != nil {
+		t.Fatalf("unpacking download: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(extractDir, "hello.txt"))
+	if err != nil {
+		t.Fatalf("reading downloaded file: %v", err)
+	}
+	if string(got) != "modified\n" {
+		t.Errorf("downloaded content = %q, want %q", string(got), "modified\n")
+	}
+}
+
+func TestVolumeMultipleMounts(t *testing.T) {
+	client := setup(t)
+
+	// Create two local dirs with files.
+	localDir0 := t.TempDir()
+	if err := os.WriteFile(filepath.Join(localDir0, "a.txt"), []byte("aaa"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	localDir1 := t.TempDir()
+	if err := os.WriteFile(filepath.Join(localDir1, "b.txt"), []byte("bbb"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	remoteDir0 := filepath.Join(t.TempDir(), "m0")
+	remoteDir1 := filepath.Join(t.TempDir(), "m1")
+
+	stream, err := client.Exec(context.Background())
+	if err != nil {
+		t.Fatalf("opening exec stream: %v", err)
+	}
+
+	if err := stream.Send(&pb.ExecRequest{
+		Request: &pb.ExecRequest_Start{Start: &pb.StartRequest{
+			Command: []string{"sh", "-c",
+				"echo AAA > " + filepath.Join(remoteDir0, "a.txt") + " && " +
+					"echo BBB > " + filepath.Join(remoteDir1, "b.txt")},
+			Volumes: []*pb.VolumeMount{
+				{RemotePath: remoteDir0},
+				{RemotePath: remoteDir1},
+			},
+		}},
+	}); err != nil {
+		t.Fatalf("sending start request: %v", err)
+	}
+
+	// Upload both mounts.
+	for i, dir := range []string{localDir0, localDir1} {
+		id := strconv.Itoa(i)
+		r, err := volume.Pack(dir)
+		if err != nil {
+			t.Fatalf("packing dir %d: %v", i, err)
+		}
+		data, err := io.ReadAll(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := stream.Send(&pb.ExecRequest{
+			Request: &pb.ExecRequest_Upload{Upload: &pb.FileChunk{MountId: id, Data: data}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := stream.Send(&pb.ExecRequest{
+			Request: &pb.ExecRequest_Upload{Upload: &pb.FileChunk{MountId: id, Eof: true}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stream.CloseSend()
+
+	result := collectAll(t, stream)
+	if result.exitCode != 0 {
+		t.Errorf("exit code = %d, want 0 (stderr: %s)", result.exitCode, result.stderr)
+	}
+
+	// Check both downloads.
+	for i, want := range []struct {
+		file, content string
+	}{
+		{"a.txt", "AAA\n"},
+		{"b.txt", "BBB\n"},
+	} {
+		id := strconv.Itoa(i)
+		dlBuf, ok := result.downloads[id]
+		if !ok {
+			t.Errorf("no download for mount %s", id)
+			continue
+		}
+		extractDir := t.TempDir()
+		if err := volume.Unpack(dlBuf, extractDir); err != nil {
+			t.Fatalf("unpacking mount %s: %v", id, err)
+		}
+		got, err := os.ReadFile(filepath.Join(extractDir, want.file))
+		if err != nil {
+			t.Fatalf("reading %s from mount %s: %v", want.file, id, err)
+		}
+		if string(got) != want.content {
+			t.Errorf("mount %s %s = %q, want %q", id, want.file, string(got), want.content)
+		}
+	}
+}
+
+func TestVolumeNoChanges(t *testing.T) {
+	client := setup(t)
+
+	// Upload a file but don't modify it — should get no download.
+	localDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(localDir, "unchanged.txt"), []byte("same"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	remoteDir := filepath.Join(t.TempDir(), "mounted")
+
+	stream, err := client.Exec(context.Background())
+	if err != nil {
+		t.Fatalf("opening exec stream: %v", err)
+	}
+	if err := stream.Send(&pb.ExecRequest{
+		Request: &pb.ExecRequest_Start{Start: &pb.StartRequest{
+			Command: []string{"echo", "noop"},
+			Volumes: []*pb.VolumeMount{{RemotePath: remoteDir}},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	r, err := volume.Pack(localDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Send(&pb.ExecRequest{
+		Request: &pb.ExecRequest_Upload{Upload: &pb.FileChunk{MountId: "0", Data: data}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Send(&pb.ExecRequest{
+		Request: &pb.ExecRequest_Upload{Upload: &pb.FileChunk{MountId: "0", Eof: true}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stream.CloseSend()
+
+	result := collectAll(t, stream)
+	if result.exitCode != 0 {
+		t.Errorf("exit code = %d, want 0", result.exitCode)
+	}
+	if len(result.downloads) != 0 {
+		t.Errorf("expected no downloads when files unchanged, got %d", len(result.downloads))
+	}
+}
+
+func TestVolumeDeleteFile(t *testing.T) {
+	client := setup(t)
+
+	// Upload two files, delete one remotely, verify deletion is reported.
+	localDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(localDir, "keep.txt"), []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(localDir, "remove.txt"), []byte("bye"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	remoteDir := filepath.Join(t.TempDir(), "mounted")
+
+	stream, err := client.Exec(context.Background())
+	if err != nil {
+		t.Fatalf("opening exec stream: %v", err)
+	}
+	if err := stream.Send(&pb.ExecRequest{
+		Request: &pb.ExecRequest_Start{Start: &pb.StartRequest{
+			Command: []string{"rm", filepath.Join(remoteDir, "remove.txt")},
+			Volumes: []*pb.VolumeMount{{RemotePath: remoteDir}},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	r, err := volume.Pack(localDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Send(&pb.ExecRequest{
+		Request: &pb.ExecRequest_Upload{Upload: &pb.FileChunk{MountId: "0", Data: data}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Send(&pb.ExecRequest{
+		Request: &pb.ExecRequest_Upload{Upload: &pb.FileChunk{MountId: "0", Eof: true}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stream.CloseSend()
+
+	result := collectAll(t, stream)
+	if result.exitCode != 0 {
+		t.Errorf("exit code = %d, want 0 (stderr: %s)", result.exitCode, result.stderr)
+	}
+
+	// The download should report remove.txt as deleted.
+	deleted := result.deleted["0"]
+	found := false
+	for _, d := range deleted {
+		if d == "remove.txt" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Errorf("deleted = %v, want it to contain %q", deleted, "remove.txt")
+	}
+
+	// There should be no tar data for the unchanged file (no modifications).
+	if buf, ok := result.downloads["0"]; ok && buf.Len() > 0 {
+		t.Errorf("expected no tar data (only deletions), got %d bytes", buf.Len())
+	}
+}
+
+func TestVolumeMidSessionUpload(t *testing.T) {
+	client := setup(t)
+
+	remoteDir := filepath.Join(t.TempDir(), "mounted")
+	localDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(localDir, "file.txt"), []byte("v1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	stream, err := client.Exec(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Command polls until file.txt content changes from "v1", then prints it.
+	if err := stream.Send(&pb.ExecRequest{
+		Request: &pb.ExecRequest_Start{Start: &pb.StartRequest{
+			Command: []string{"sh", "-c",
+				"for i in $(seq 50); do " +
+					"if [ \"$(cat " + filepath.Join(remoteDir, "file.txt") + ")\" != 'v1' ]; then " +
+					"cat " + filepath.Join(remoteDir, "file.txt") + "; exit 0; " +
+					"fi; sleep 0.1; " +
+					"done; echo timeout; exit 1"},
+			Volumes: []*pb.VolumeMount{{RemotePath: remoteDir}},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Send initial upload.
+	r, err := volume.Pack(localDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Send(&pb.ExecRequest{
+		Request: &pb.ExecRequest_Upload{Upload: &pb.FileChunk{MountId: "0", Data: data}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Send(&pb.ExecRequest{
+		Request: &pb.ExecRequest_Upload{Upload: &pb.FileChunk{MountId: "0", Eof: true}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// After a delay, send a mid-session upload with updated content.
+	go func() {
+		time.Sleep(volume.SyncInterval)
+		updateDir := t.TempDir()
+		os.WriteFile(filepath.Join(updateDir, "file.txt"), []byte("v2"), 0o644)
+		r, _ := volume.Pack(updateDir)
+		data, _ := io.ReadAll(r)
+		stream.Send(&pb.ExecRequest{
+			Request: &pb.ExecRequest_Upload{Upload: &pb.FileChunk{
+				MountId: "0",
+				Data:    data,
+				Eof:     true,
+			}},
+		})
+	}()
+
+	result := collectAll(t, stream)
+	if result.exitCode != 0 {
+		t.Errorf("exit code = %d, want 0 (stderr: %s)", result.exitCode, result.stderr)
+	}
+	if !strings.Contains(result.stdout, "v2") {
+		t.Errorf("stdout = %q, want it to contain %q", result.stdout, "v2")
 	}
 }
 

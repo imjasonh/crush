@@ -55,6 +55,13 @@ The client sends a `StartRequest` with the command and optional PTY size,
 then streams stdin/signals/resize events. The server streams back
 stdout/stderr and an exit status.
 
+Cloud Run environments have no persistent storage, and the disk is ephemeral,
+backed by an in-memory filesystem. File writes count toward the memory limit.
+
+By default the service has 1 CPU and 512MB memory, but it can be increased
+by setting the `MEMORY` and `CPU` environment variables when running
+`deploy.sh`.
+
 Each server instance handles exactly one Exec call, then gracefully stops
 so Cloud Run replaces it on the next request.
 

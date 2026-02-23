@@ -9,15 +9,16 @@ import (
 	"time"
 
 	"github.com/chainguard-dev/clog"
+	_ "github.com/chainguard-dev/clog/gcp/init"
 	"github.com/imjasonh/crush/internal/server"
 	"github.com/sethvargo/go-envconfig"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/reflection"
 )
 
-type config struct {
+var env = envconfig.MustProcess(context.Background(), &struct {
 	Port string `env:"PORT, default=8080"`
-}
+}{})
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "remaining" {
@@ -34,19 +35,16 @@ func main() {
 	ctx := context.Background()
 	log := clog.FromContext(ctx)
 
-	var cfg config
-	envconfig.MustProcess(ctx, &cfg)
-
-	lis, err := net.Listen("tcp", ":"+cfg.Port)
+	lis, err := net.Listen("tcp", ":"+env.Port)
 	if err != nil {
-		log.Fatalf("listening on :%s: %v", cfg.Port, err)
+		log.Fatalf("listening on :%s: %v", env.Port, err)
 	}
 
 	srv := grpc.NewServer()
 	server.Register(srv)
 	reflection.Register(srv)
 
-	log.Infof("serving on :%s", cfg.Port)
+	log.Infof("serving on :%s", env.Port)
 	if err := srv.Serve(lis); err != nil {
 		log.Fatalf("serving: %v", err)
 	}

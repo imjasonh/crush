@@ -36,7 +36,7 @@ func setup(t *testing.T) pb.ExecServiceClient {
 	t.Cleanup(func() { lis.Close() })
 
 	srv := grpc.NewServer()
-	Register(srv)
+	Register(srv, srv.GracefulStop)
 	go func() { _ = srv.Serve(lis) }()
 	t.Cleanup(srv.Stop)
 
@@ -205,7 +205,7 @@ func TestSecondExecRejected(t *testing.T) {
 	t.Cleanup(func() { lis.Close() })
 
 	srv := grpc.NewServer()
-	Register(srv)
+	Register(srv, srv.GracefulStop)
 	go func() { srv.Serve(lis) }()
 	t.Cleanup(srv.Stop)
 
@@ -263,7 +263,7 @@ func TestServerStopsAfterExec(t *testing.T) {
 	t.Cleanup(func() { lis.Close() })
 
 	srv := grpc.NewServer()
-	Register(srv)
+	Register(srv, srv.GracefulStop)
 	serveDone := make(chan struct{})
 	go func() {
 		defer close(serveDone)

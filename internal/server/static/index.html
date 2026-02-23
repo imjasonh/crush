@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>crush</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5/css/xterm.min.css">
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; background: #000; overflow: hidden; }
+  #terminal { height: 100%; }
+</style>
+</head>
+<body>
+<div id="terminal"></div>
+<script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5/lib/xterm.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0/lib/addon-fit.min.js"></script>
+<script>
+const term = new Terminal({ cursorBlink: true });
+const fit = new FitAddon.FitAddon();
+term.loadAddon(fit);
+term.open(document.getElementById('terminal'));
+fit.fit();
+
+const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+const ws = new WebSocket(proto + '//' + location.host + '/ws');
+ws.binaryType = 'arraybuffer';
+
+ws.onopen = () => {
+  ws.send(JSON.stringify({ cols: term.cols, rows: term.rows }));
+};
+
+ws.onmessage = (ev) => {
+  if (ev.data instanceof ArrayBuffer) {
+    term.write(new Uint8Array(ev.data));
+  }
+};
+
+ws.onclose = () => {
+  term.write('\r\n\x1b[90m[connection closed]\x1b[0m\r\n');
+};
+
+term.onData((data) => {
+  const buf = new TextEncoder().encode(data);
+  ws.send(buf.buffer);
+});
+
+window.addEventListener('resize', () => {
+  fit.fit();
+  ws.send(JSON.stringify({ cols: term.cols, rows: term.rows }));
+});
+
+term.onResize(({ cols, rows }) => {
+  if (ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ cols, rows }));
+  }
+});
+</script>
+</body>
+</html>

@@ -106,12 +106,6 @@ func (s *ExecServer) execPTY(
 	}
 	defer ptmx.Close()
 
-	// Set the PTY to raw input mode so readline has full control over
-	// echo and line editing. Output processing is kept enabled.
-	if err := configurePTY(ptmx); err != nil {
-		log.Warnf("configuring pty: %v", err)
-	}
-
 	var sendMu sync.Mutex
 
 	// Stream PTY output to client as stdout (stderr is merged in PTY mode).

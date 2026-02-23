@@ -1,0 +1,50 @@
+syntax = "proto3";
+
+package clodrun.v1;
+
+option go_package = "github.com/imjasonh/clod-run/gen/clodrun/v1;clodrunv1";
+
+service ExecService {
+  rpc Exec(stream ExecRequest) returns (stream ExecResponse);
+}
+
+message WindowSize {
+  uint32 rows = 1;
+  uint32 cols = 2;
+}
+
+message ExecRequest {
+  oneof request {
+    StartRequest start = 1;
+    bytes stdin = 2;
+    Signal signal = 3;
+    WindowSize resize = 4;
+  }
+}
+
+message StartRequest {
+  repeated string command = 1;
+  map<string, string> env = 2;
+  string working_dir = 3;
+  WindowSize pty = 4; // If set, allocate a PTY with this initial size.
+}
+
+enum Signal {
+  SIGNAL_UNSPECIFIED = 0;
+  SIGNAL_INT = 1;
+  SIGNAL_TERM = 2;
+  SIGNAL_KILL = 3;
+}
+
+message ExecResponse {
+  oneof response {
+    bytes stdout = 1;
+    bytes stderr = 2;
+    ExitStatus exit_status = 3;
+  }
+}
+
+message ExitStatus {
+  int32 code = 1;
+  string error = 2;
+}

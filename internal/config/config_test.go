@@ -97,6 +97,43 @@ BAZ = "qux"
 		}
 	})
 
+	t.Run("init scripts", func(t *testing.T) {
+		path := filepath.Join(dir, "init.toml")
+		os.WriteFile(path, []byte(`
+[init]
+scripts = [
+  "containerd &",
+  "dockerd --storage-driver=fuse-overlayfs &",
+  "sleep 3",
+]
+`), 0o644)
+
+		cfg, err := loadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(cfg.Init.Scripts) != 3 {
+			t.Fatalf("got %d init scripts, want 3", len(cfg.Init.Scripts))
+		}
+		if cfg.Init.Scripts[0] != "containerd &" {
+			t.Fatalf("got init[0]=%q, want %q", cfg.Init.Scripts[0], "containerd &")
+		}
+	})
+
+	t.Run("no init section", func(t *testing.T) {
+		path := filepath.Join(dir, "noinit.toml")
+		os.WriteFile(path, []byte(`# empty
+`), 0o644)
+
+		cfg, err := loadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Init.Scripts != nil {
+			t.Fatalf("init scripts should be nil, got %v", cfg.Init.Scripts)
+		}
+	})
+
 	t.Run("env only passthrough", func(t *testing.T) {
 		path := filepath.Join(dir, "pass.toml")
 		os.WriteFile(path, []byte(`

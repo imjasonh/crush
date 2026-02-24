@@ -749,6 +749,72 @@ func TestVolumeMidSessionUpload(t *testing.T) {
 	}
 }
 
+func TestInitScripts(t *testing.T) {
+	client := setup(t)
+
+	stream, err := client.Exec(context.Background())
+	if err != nil {
+		t.Fatalf("opening exec stream: %v", err)
+	}
+
+	dir := t.TempDir()
+	if err := stream.Send(&pb.ExecRequest{
+		Request: &pb.ExecRequest_Start{Start: &pb.StartRequest{
+			Command: []string{"cat", filepath.Join(dir, "init-marker")},
+			Init:    []string{"echo hello > " + filepath.Join(dir, "init-marker")},
+		}},
+	}); err != nil {
+		t.Fatalf("sending start request: %v", err)
+	}
+	stream.CloseSend()
+
+	stdout, stderr, exitCode := collectOutput(t, stream)
+	if exitCode != 0 {
+		t.Errorf("exit code = %d, want 0 (stderr: %s)", exitCode, stderr)
+	}
+	if strings.TrimSpace(stdout) != "hello" {
+		t.Errorf("stdout = %q, want %q", strings.TrimSpace(stdout), "hello")
+	}
+}
+
+func TestInitScriptFailure(t *testing.T) {
+	client := setup(t)
+
+	stream, err := client.Exec(context.Background())
+	if err != nil {
+		t.Fatalf("opening exec stream: %v", err)
+	}
+	if err := stream.Send(&pb.ExecRequest{
+		Request: &pb.ExecRequest_Start{Start: &pb.StartRequest{
+			Command: []string{"echo", "should not run"},
+			Init:    []string{"exit 1"},
+		}},
+	}); err != nil {
+		t.Fatalf("sending start request: %v", err)
+	}
+	stream.CloseSend()
+
+	// Drain responses until we get an error (the server sends a stderr
+	// progress message before running the init script).
+	var recvErr error
+	for {
+		_, recvErr = stream.Recv()
+		if recvErr != nil {
+			break
+		}
+	}
+	st, ok := status.FromError(recvErr)
+	if !ok {
+		t.Fatalf("expected gRPC status error, got: %v", recvErr)
+	}
+	if st.Code() != codes.Internal {
+		t.Errorf("error code = %v, want Internal", st.Code())
+	}
+	if !strings.Contains(st.Message(), "init script") {
+		t.Errorf("error message = %q, want it to contain 'init script'", st.Message())
+	}
+}
+
 func TestEnvAndWorkingDir(t *testing.T) {
 	client := setup(t)
 

@@ -100,14 +100,14 @@ func main() {
 	args := flag.Args()
 	if len(args) == 0 {
 		// REPL mode.
-		if err := repl.Run(ctx, cli, env, mounts, network); err != nil {
+		if err := repl.Run(ctx, cli, env, mounts, network, cfg.Init.Scripts); err != nil {
 			log.Fatalf("repl: %v", err)
 		}
 		return
 	}
 
 	// One-shot mode.
-	exitCode, err := client.Run(ctx, cli, args, env, mounts, network, os.Stdin, os.Stdout, os.Stderr)
+	exitCode, err := client.Run(ctx, cli, args, env, mounts, network, cfg.Init.Scripts, os.Stdin, os.Stdout, os.Stderr)
 	if err != nil {
 		log.Fatalf("exec: %v", err)
 	}

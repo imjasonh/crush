@@ -11,6 +11,11 @@ import (
 type Config struct {
 	Network NetworkConfig `toml:"network"`
 	Env     EnvConfig     `toml:"env"`
+	Init    InitConfig    `toml:"init"`
+}
+
+type InitConfig struct {
+	Scripts []string `toml:"scripts"`
 }
 
 type NetworkConfig struct {

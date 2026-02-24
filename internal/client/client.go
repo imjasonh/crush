@@ -51,7 +51,7 @@ func Dial(ctx context.Context, opts Options) (pb.ExecServiceClient, *grpc.Client
 }
 
 // Run executes a command on the remote server and streams I/O.
-func Run(ctx context.Context, client pb.ExecServiceClient, command []string, env map[string]string, mounts []Mount, network *pb.NetworkPolicy, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+func Run(ctx context.Context, client pb.ExecServiceClient, command []string, env map[string]string, mounts []Mount, network *pb.NetworkPolicy, init []string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	stream, err := client.Exec(ctx)
 	if err != nil {
 		return -1, fmt.Errorf("opening exec stream: %w", err)
@@ -68,6 +68,7 @@ func Run(ctx context.Context, client pb.ExecServiceClient, command []string, env
 			Env:     env,
 			Volumes: protoVolumes,
 			Network: network,
+			Init:    init,
 		}},
 	}); err != nil {
 		return -1, fmt.Errorf("sending start request: %w", err)

@@ -434,6 +434,7 @@ type StartRequest struct {
 	Pty           *WindowSize            `protobuf:"bytes,4,opt,name=pty,proto3" json:"pty,omitempty"`         // If set, allocate a PTY with this initial size.
 	Volumes       []*VolumeMount         `protobuf:"bytes,5,rep,name=volumes,proto3" json:"volumes,omitempty"` // Paths to sync bidirectionally.
 	Network       *NetworkPolicy         `protobuf:"bytes,6,opt,name=network,proto3" json:"network,omitempty"` // If set, restrict outbound network.
+	Init          []string               `protobuf:"bytes,7,rep,name=init,proto3" json:"init,omitempty"`       // Scripts to run (via bash -c) before the command starts.
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -506,6 +507,13 @@ func (x *StartRequest) GetVolumes() []*VolumeMount {
 func (x *StartRequest) GetNetwork() *NetworkPolicy {
 	if x != nil {
 		return x.Network
+	}
+	return nil
+}
+
+func (x *StartRequest) GetInit() []string {
+	if x != nil {
+		return x.Init
 	}
 	return nil
 }
@@ -701,7 +709,7 @@ const file_crush_v1_exec_proto_rawDesc = "" +
 	"\x06upload\x18\x05 \x01(\v2\x13.crush.v1.FileChunkH\x00R\x06uploadB\t\n" +
 	"\arequest\"%\n" +
 	"\rNetworkPolicy\x12\x14\n" +
-	"\x05allow\x18\x01 \x03(\tR\x05allow\"\xc0\x02\n" +
+	"\x05allow\x18\x01 \x03(\tR\x05allow\"\xd4\x02\n" +
 	"\fStartRequest\x12\x18\n" +
 	"\acommand\x18\x01 \x03(\tR\acommand\x121\n" +
 	"\x03env\x18\x02 \x03(\v2\x1f.crush.v1.StartRequest.EnvEntryR\x03env\x12\x1f\n" +
@@ -709,7 +717,8 @@ const file_crush_v1_exec_proto_rawDesc = "" +
 	"workingDir\x12&\n" +
 	"\x03pty\x18\x04 \x01(\v2\x14.crush.v1.WindowSizeR\x03pty\x12/\n" +
 	"\avolumes\x18\x05 \x03(\v2\x15.crush.v1.VolumeMountR\avolumes\x121\n" +
-	"\anetwork\x18\x06 \x01(\v2\x17.crush.v1.NetworkPolicyR\anetwork\x1a6\n" +
+	"\anetwork\x18\x06 \x01(\v2\x17.crush.v1.NetworkPolicyR\anetwork\x12\x12\n" +
+	"\x04init\x18\a \x03(\tR\x04init\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xba\x01\n" +

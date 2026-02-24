@@ -60,6 +60,7 @@ message StartRequest {
   WindowSize pty = 4;          // If set, allocate a PTY with this initial size.
   repeated VolumeMount volumes = 5; // Paths to sync bidirectionally.
   NetworkPolicy network = 6;  // If set, restrict outbound network.
+  repeated string init = 7;   // Scripts to run (via bash -c) before the command starts.
 }
 
 enum Signal {

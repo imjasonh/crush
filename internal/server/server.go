@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -18,10 +19,19 @@ import (
 	pb "github.com/imjasonh/crush/gen/crush/v1"
 	"github.com/imjasonh/crush/internal/firewall"
 	"github.com/imjasonh/crush/internal/volume"
+	"github.com/imjasonh/crush/internal/workspace"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
+
+// WorkspaceStore is the interface for workspace persistence.
+// *workspace.Store is the production implementation backed by GCS.
+type WorkspaceStore interface {
+	Lock(ctx context.Context, name string) (func(context.Context) error, error)
+	Load(ctx context.Context, name string, paths []string) error
+	Save(ctx context.Context, name string, paths []string) error
+}
 
 type ExecServer struct {
 	pb.UnimplementedExecServiceServer
@@ -30,13 +40,16 @@ type ExecServer struct {
 	// call completes, ensuring the Cloud Run instance is replaced.
 	grpcServer *grpc.Server
 
+	// store is the workspace store. Nil if persistence is disabled.
+	store WorkspaceStore
+
 	// used tracks whether Exec has already been called. Only one Exec
 	// is allowed per server lifetime.
 	used sync.Once
 }
 
-func Register(s *grpc.Server) {
-	pb.RegisterExecServiceServer(s, &ExecServer{grpcServer: s})
+func Register(s *grpc.Server, store WorkspaceStore) {
+	pb.RegisterExecServiceServer(s, &ExecServer{grpcServer: s, store: store})
 }
 
 // mountInfo tracks a volume mount on the server side.
@@ -70,6 +83,38 @@ func (s *ExecServer) Exec(stream grpc.BidiStreamingServer[pb.ExecRequest, pb.Exe
 	}
 
 	log.Infof("exec: %v", start.Command)
+
+	// Acquire workspace lock and load persisted data if configured.
+	var wsName string
+	var wsPersist []string
+	if start.Workspace != "" && s.store != nil {
+		if err := workspace.ValidateName(start.Workspace); err != nil {
+			return status.Errorf(codes.InvalidArgument, "invalid workspace name: %v", err)
+		}
+		if len(start.Persist) == 0 {
+			return status.Error(codes.InvalidArgument, "workspace requires at least one persist path")
+		}
+		wsName = start.Workspace
+		wsPersist = start.Persist
+		unlock, err := s.store.Lock(ctx, wsName)
+		if err != nil {
+			return status.Errorf(codes.FailedPrecondition, "locking workspace: %v", err)
+		}
+		// Use a context that survives stream cancellation so the
+		// unlock GCS DELETE still succeeds after GracefulStop.
+		unlockCtx := context.WithoutCancel(ctx)
+		defer func() {
+			if err := unlock(unlockCtx); err != nil {
+				log.Warnf("releasing workspace lock: %v", err)
+			}
+		}()
+		stream.Send(&pb.ExecResponse{
+			Response: &pb.ExecResponse_Stderr{Stderr: []byte("Loading workspace " + wsName + "...\r\n")},
+		})
+		if err := s.store.Load(ctx, wsName, wsPersist); err != nil {
+			return status.Errorf(codes.Internal, "loading workspace: %v", err)
+		}
+	}
 
 	// Receive volume uploads if any volumes were requested.
 	var mounts []mountInfo
@@ -108,12 +153,12 @@ func (s *ExecServer) Exec(stream grpc.BidiStreamingServer[pb.ExecRequest, pb.Exe
 	}
 
 	if start.Pty != nil {
-		return s.execPTY(stream, log, cmd, start.Pty, mounts)
+		return s.execPTY(stream, log, cmd, start.Pty, mounts, wsName, wsPersist)
 	}
 	// Setpgid allows sending signals to the process group. Not used in
 	// PTY mode because creack/pty sets Setsid, which conflicts.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	return s.execPipes(stream, log, cmd, mounts)
+	return s.execPipes(stream, log, cmd, mounts, wsName, wsPersist)
 }
 
 // receiveUploads reads FileChunk upload messages from the stream until all
@@ -260,6 +305,7 @@ func (s *ExecServer) execPTY(
 	cmd *exec.Cmd,
 	wsProto *pb.WindowSize,
 	mounts []mountInfo,
+	wsName string, wsPersist []string,
 ) error {
 	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{
 		Rows: uint16(wsProto.Rows),
@@ -354,6 +400,16 @@ func (s *ExecServer) execPTY(
 		syncMounts(stream, &sendMu, &mountsMu, mounts)
 	}
 
+	// Save workspace to GCS before sending exit status.
+	if wsName != "" && s.store != nil {
+		stream.Send(&pb.ExecResponse{
+			Response: &pb.ExecResponse_Stderr{Stderr: []byte("Saving workspace " + wsName + "...\r\n")},
+		})
+		if err := s.store.Save(stream.Context(), wsName, wsPersist); err != nil {
+			log.Warnf("saving workspace: %v", err)
+		}
+	}
+
 	sendMu.Lock()
 	defer sendMu.Unlock()
 	err = stream.Send(&pb.ExecResponse{
@@ -370,6 +426,7 @@ func (s *ExecServer) execPipes(
 	log *clog.Logger,
 	cmd *exec.Cmd,
 	mounts []mountInfo,
+	wsName string, wsPersist []string,
 ) error {
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -472,6 +529,16 @@ func (s *ExecServer) execPipes(
 	if stopSync != nil {
 		close(stopSync)
 		syncMounts(stream, &sendMu, &mountsMu, mounts)
+	}
+
+	// Save workspace to GCS before sending exit status.
+	if wsName != "" && s.store != nil {
+		stream.Send(&pb.ExecResponse{
+			Response: &pb.ExecResponse_Stderr{Stderr: []byte("Saving workspace " + wsName + "...\r\n")},
+		})
+		if err := s.store.Save(stream.Context(), wsName, wsPersist); err != nil {
+			log.Warnf("saving workspace: %v", err)
+		}
 	}
 
 	sendMu.Lock()

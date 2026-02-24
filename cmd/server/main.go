@@ -11,13 +11,15 @@ import (
 	"github.com/chainguard-dev/clog"
 	_ "github.com/chainguard-dev/clog/gcp/init"
 	"github.com/imjasonh/crush/internal/server"
+	"github.com/imjasonh/crush/internal/workspace"
 	"github.com/sethvargo/go-envconfig"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/reflection"
 )
 
 var env = envconfig.MustProcess(context.Background(), &struct {
-	Port string `env:"PORT, default=8080"`
+	Port   string `env:"PORT, default=8080"`
+	Bucket string `env:"CRUSH_BUCKET"`
 }{})
 
 func main() {
@@ -40,8 +42,18 @@ func main() {
 		log.Fatalf("listening on :%s: %v", env.Port, err)
 	}
 
+	var store server.WorkspaceStore
+	if env.Bucket != "" {
+		s, err := workspace.New(ctx, env.Bucket)
+		if err != nil {
+			log.Fatalf("creating workspace store: %v", err)
+		}
+		store = s
+		log.Infof("workspace persistence enabled (bucket=%s)", env.Bucket)
+	}
+
 	srv := grpc.NewServer()
-	server.Register(srv)
+	server.Register(srv, store)
 	reflection.Register(srv)
 
 	log.Infof("serving on :%s", env.Port)

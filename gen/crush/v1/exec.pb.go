@@ -431,9 +431,11 @@ type StartRequest struct {
 	Command       []string               `protobuf:"bytes,1,rep,name=command,proto3" json:"command,omitempty"`
 	Env           map[string]string      `protobuf:"bytes,2,rep,name=env,proto3" json:"env,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	WorkingDir    string                 `protobuf:"bytes,3,opt,name=working_dir,json=workingDir,proto3" json:"working_dir,omitempty"`
-	Pty           *WindowSize            `protobuf:"bytes,4,opt,name=pty,proto3" json:"pty,omitempty"`         // If set, allocate a PTY with this initial size.
-	Volumes       []*VolumeMount         `protobuf:"bytes,5,rep,name=volumes,proto3" json:"volumes,omitempty"` // Paths to sync bidirectionally.
-	Network       *NetworkPolicy         `protobuf:"bytes,6,opt,name=network,proto3" json:"network,omitempty"` // If set, restrict outbound network.
+	Pty           *WindowSize            `protobuf:"bytes,4,opt,name=pty,proto3" json:"pty,omitempty"`             // If set, allocate a PTY with this initial size.
+	Volumes       []*VolumeMount         `protobuf:"bytes,5,rep,name=volumes,proto3" json:"volumes,omitempty"`     // Paths to sync bidirectionally.
+	Network       *NetworkPolicy         `protobuf:"bytes,6,opt,name=network,proto3" json:"network,omitempty"`     // If set, restrict outbound network.
+	Workspace     string                 `protobuf:"bytes,7,opt,name=workspace,proto3" json:"workspace,omitempty"` // GCS workspace name for persistence (optional).
+	Persist       []string               `protobuf:"bytes,8,rep,name=persist,proto3" json:"persist,omitempty"`     // Absolute paths to persist across sessions.
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -506,6 +508,20 @@ func (x *StartRequest) GetVolumes() []*VolumeMount {
 func (x *StartRequest) GetNetwork() *NetworkPolicy {
 	if x != nil {
 		return x.Network
+	}
+	return nil
+}
+
+func (x *StartRequest) GetWorkspace() string {
+	if x != nil {
+		return x.Workspace
+	}
+	return ""
+}
+
+func (x *StartRequest) GetPersist() []string {
+	if x != nil {
+		return x.Persist
 	}
 	return nil
 }
@@ -701,7 +717,7 @@ const file_crush_v1_exec_proto_rawDesc = "" +
 	"\x06upload\x18\x05 \x01(\v2\x13.crush.v1.FileChunkH\x00R\x06uploadB\t\n" +
 	"\arequest\"%\n" +
 	"\rNetworkPolicy\x12\x14\n" +
-	"\x05allow\x18\x01 \x03(\tR\x05allow\"\xc0\x02\n" +
+	"\x05allow\x18\x01 \x03(\tR\x05allow\"\xf8\x02\n" +
 	"\fStartRequest\x12\x18\n" +
 	"\acommand\x18\x01 \x03(\tR\acommand\x121\n" +
 	"\x03env\x18\x02 \x03(\v2\x1f.crush.v1.StartRequest.EnvEntryR\x03env\x12\x1f\n" +
@@ -709,7 +725,9 @@ const file_crush_v1_exec_proto_rawDesc = "" +
 	"workingDir\x12&\n" +
 	"\x03pty\x18\x04 \x01(\v2\x14.crush.v1.WindowSizeR\x03pty\x12/\n" +
 	"\avolumes\x18\x05 \x03(\v2\x15.crush.v1.VolumeMountR\avolumes\x121\n" +
-	"\anetwork\x18\x06 \x01(\v2\x17.crush.v1.NetworkPolicyR\anetwork\x1a6\n" +
+	"\anetwork\x18\x06 \x01(\v2\x17.crush.v1.NetworkPolicyR\anetwork\x12\x1c\n" +
+	"\tworkspace\x18\a \x01(\tR\tworkspace\x12\x18\n" +
+	"\apersist\x18\b \x03(\tR\apersist\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xba\x01\n" +

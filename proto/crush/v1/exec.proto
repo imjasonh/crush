@@ -60,6 +60,8 @@ message StartRequest {
   WindowSize pty = 4;          // If set, allocate a PTY with this initial size.
   repeated VolumeMount volumes = 5; // Paths to sync bidirectionally.
   NetworkPolicy network = 6;  // If set, restrict outbound network.
+  string workspace = 7;          // GCS workspace name for persistence (optional).
+  repeated string persist = 8;   // Absolute paths to persist across sessions.
 }
 
 enum Signal {

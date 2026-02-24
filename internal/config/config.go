@@ -9,8 +9,14 @@ import (
 )
 
 type Config struct {
-	Network NetworkConfig `toml:"network"`
-	Env     EnvConfig     `toml:"env"`
+	Network   NetworkConfig   `toml:"network"`
+	Env       EnvConfig       `toml:"env"`
+	Workspace WorkspaceConfig `toml:"workspace"`
+}
+
+type WorkspaceConfig struct {
+	Name    string   `toml:"name"`
+	Persist []string `toml:"persist"`
 }
 
 type NetworkConfig struct {

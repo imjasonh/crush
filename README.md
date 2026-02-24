@@ -73,6 +73,9 @@ If `allow` is present but empty (`allow = []`), all outbound is blocked.
 Hostnames are resolved to IPs at session start. DNS and the gRPC control
 connection are always permitted.
 
+Note: Inbound network access is blocked, since Cloud Run only allows serving
+on `:8080`, and that's where the gRPC service is listening.
+
 #### Environment variables
 
 Set explicit env vars or pass through values from the local environment:
@@ -88,6 +91,21 @@ EDITOR = "vim"
 `passthrough` inherits the named variable from the caller's environment
 (skipped if unset). `[env.set]` provides explicit key=value pairs.
 CLI `-e` flags take precedence over both.
+
+### Workspaces (`--workspace`)
+
+Workspaces persist designated paths to GCS across sessions, so files
+survive between connections. Configure in `crush.toml`:
+
+```toml
+[workspace]
+name = "myproject"
+persist = ["/root", "/workspace"]
+```
+
+Or use `--workspace myproject` to override the name. Only one session
+per workspace at a time. See [docs/persistence.md](docs/persistence.md)
+for details on storage layout, incremental saves, locking, and limitations.
 
 ### Volume mounts (`-v`)
 
@@ -176,6 +194,5 @@ with mounted volumes may take longer if there's a lot of data to upload.
 
 - Log sessions to GCP Logging or somewhere
 - Run in multiple regions with GCLB so you always get a nearby instance
-- Persisted sessions to Cloud Storage or another storage service
 - Run as a less-permissioned GCP SA
 - Use fsnotify for event-driven sync instead of polling (lower latency, less CPU)

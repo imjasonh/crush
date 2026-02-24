@@ -6,9 +6,19 @@ contents:
     - bash
     - apk-tools
     - wolfi-base
+
+    # For clout
     - claude
+
+    # For network allowlisting
     - iptables
     - ip6tables
+
+    # For docker support
+    - docker-cli
+    - dockerd # daemon binary (no systemd)
+    - containerd
+    - fuse-overlayfs # storage driver (overlayfs won't work on tmpfs)
 
 archs:
   - amd64

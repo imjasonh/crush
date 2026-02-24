@@ -89,6 +89,28 @@ EDITOR = "vim"
 (skipped if unset). `[env.set]` provides explicit key=value pairs.
 CLI `-e` flags take precedence over both.
 
+#### Init scripts
+
+Run scripts on the server before the shell/command starts. Each entry is
+passed to `bash -c` sequentially. If any script fails, the session aborts.
+
+```toml
+[init]
+scripts = [
+  "containerd &",
+  "dockerd --storage-driver=fuse-overlayfs &",
+  "sleep 3",
+]
+```
+
+The primary use case is starting Docker. The base image includes `containerd`,
+`dockerd`, and `fuse-overlayfs`. Cloud Run gen2 instances run with
+`no_new_privs`, so containers must be run with `--cap-drop=ALL`:
+
+```
+docker run --cap-drop=ALL hello-world
+```
+
 ### Volume mounts (`-v`)
 
 `-v /local/path:/remote/path` uploads local files to the remote container

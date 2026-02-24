@@ -20,7 +20,7 @@ import (
 // Run starts an interactive REPL over a single long-lived Exec stream
 // running the user's shell with a PTY. The local terminal is put into
 // raw mode so that arrow keys, tab completion, Ctrl+R, etc. work.
-func Run(ctx context.Context, cli pb.ExecServiceClient, extraEnv map[string]string, mounts []client.Mount, network *pb.NetworkPolicy) error {
+func Run(ctx context.Context, cli pb.ExecServiceClient, extraEnv map[string]string, mounts []client.Mount, network *pb.NetworkPolicy, init []string) error {
 	// Put the local terminal into raw mode so keystrokes are forwarded
 	// verbatim (arrow keys, Ctrl sequences, etc.).
 	fd := int(os.Stdin.Fd())
@@ -67,6 +67,7 @@ func Run(ctx context.Context, cli pb.ExecServiceClient, extraEnv map[string]stri
 			},
 			Volumes: protoVolumes,
 			Network: network,
+			Init:    init,
 		}},
 	}); err != nil {
 		return fmt.Errorf("sending start request: %w", err)

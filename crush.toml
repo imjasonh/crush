@@ -1,13 +1,12 @@
-[network]
-allow = [
-  "registry.npmjs.org",
-  "github.com",
-  "objects.githubusercontent.com",
-  "10.0.0.0/8",
-]
-
 [env]
 passthrough = ["LANG"]
 
 [env.set]
 FOO = "bar"
+
+# [init]
+# scripts = [
+#   "containerd &",
+#   "dockerd --storage-driver=fuse-overlayfs &",
+#   "sleep 3",
+# ]

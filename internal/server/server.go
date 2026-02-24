@@ -86,6 +86,21 @@ func (s *ExecServer) Exec(stream grpc.BidiStreamingServer[pb.ExecRequest, pb.Exe
 		}
 	}
 
+	if len(start.Init) > 0 {
+		stream.Send(&pb.ExecResponse{
+			Response: &pb.ExecResponse_Stderr{Stderr: []byte("Running init scripts...\n")},
+		})
+		for _, script := range start.Init {
+			log.Infof("init: %s", script)
+			initCmd := exec.CommandContext(ctx, "bash", "-c", script)
+			initCmd.Stdout = os.Stdout
+			initCmd.Stderr = os.Stderr
+			if err := initCmd.Run(); err != nil {
+				return status.Errorf(codes.Internal, "init script %q failed: %v", script, err)
+			}
+		}
+	}
+
 	cmd := exec.CommandContext(ctx, start.Command[0], start.Command[1:]...)
 	if start.WorkingDir != "" {
 		cmd.Dir = start.WorkingDir

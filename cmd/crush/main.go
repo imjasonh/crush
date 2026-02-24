@@ -46,6 +46,7 @@ func main() {
 	var vols volumeFlags
 	service := flag.String("service", os.Getenv("CRUSH_SERVICE"), "Cloud Run service host:port (or set CRUSH_SERVICE)")
 	insecure := flag.Bool("insecure", false, "disable TLS and auth (for local testing)")
+	wsFlag := flag.String("workspace", "", "named workspace for persistent storage")
 	flag.Var(&envs, "e", "environment variable in KEY=VALUE form (repeatable)")
 	flag.Var(&vols, "v", "volume mount in LOCAL:REMOTE form (repeatable)")
 	flag.Parse()
@@ -80,6 +81,13 @@ func main() {
 		network = &pb.NetworkPolicy{Allow: cfg.Network.Allow}
 	}
 
+	// Workspace: flag overrides config.
+	ws := cfg.Workspace.Name
+	if *wsFlag != "" {
+		ws = *wsFlag
+	}
+	persist := cfg.Workspace.Persist
+
 	if *service == "" {
 		fmt.Fprintln(os.Stderr, "error: --service or CRUSH_SERVICE is required")
 		flag.Usage()
@@ -100,14 +108,14 @@ func main() {
 	args := flag.Args()
 	if len(args) == 0 {
 		// REPL mode.
-		if err := repl.Run(ctx, cli, env, mounts, network); err != nil {
+		if err := repl.Run(ctx, cli, env, mounts, network, ws, persist); err != nil {
 			log.Fatalf("repl: %v", err)
 		}
 		return
 	}
 
 	// One-shot mode.
-	exitCode, err := client.Run(ctx, cli, args, env, mounts, network, os.Stdin, os.Stdout, os.Stderr)
+	exitCode, err := client.Run(ctx, cli, args, env, mounts, network, ws, persist, os.Stdin, os.Stdout, os.Stderr)
 	if err != nil {
 		log.Fatalf("exec: %v", err)
 	}

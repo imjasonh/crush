@@ -1,21 +1,27 @@
 package server
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
+	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/creack/pty"
 	pb "github.com/imjasonh/crush/gen/crush/v1"
 	"github.com/imjasonh/crush/internal/volume"
+	"github.com/imjasonh/crush/internal/workspace"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -42,7 +48,7 @@ func setup(t *testing.T) pb.ExecServiceClient {
 	t.Cleanup(func() { lis.Close() })
 
 	srv := grpc.NewServer()
-	Register(srv)
+	Register(srv, nil)
 	go func() { _ = srv.Serve(lis) }()
 	t.Cleanup(srv.Stop)
 
@@ -237,7 +243,7 @@ func TestSecondExecRejected(t *testing.T) {
 	t.Cleanup(func() { lis.Close() })
 
 	srv := grpc.NewServer()
-	Register(srv)
+	Register(srv, nil)
 	go func() { srv.Serve(lis) }()
 	t.Cleanup(srv.Stop)
 
@@ -295,7 +301,7 @@ func TestServerStopsAfterExec(t *testing.T) {
 	t.Cleanup(func() { lis.Close() })
 
 	srv := grpc.NewServer()
-	Register(srv)
+	Register(srv, nil)
 	serveDone := make(chan struct{})
 	go func() {
 		defer close(serveDone)
@@ -776,5 +782,592 @@ func TestEnvAndWorkingDir(t *testing.T) {
 	alt := "hello\n/private/tmp\n"
 	if stdout != want && stdout != alt {
 		t.Errorf("stdout = %q, want %q or %q", stdout, want, alt)
+	}
+}
+
+// fakeWorkspaceStore is a filesystem-backed WorkspaceStore for testing.
+// It stores workspace data as tar.gz bytes in memory, keyed by name.
+// Lock is a simple mutex per workspace name.
+type fakeWorkspaceStore struct {
+	mu   sync.Mutex
+	data map[string][]byte // name -> tar.gz bytes
+	locks map[string]bool
+}
+
+func newFakeWorkspaceStore() *fakeWorkspaceStore {
+	return &fakeWorkspaceStore{
+		data:  make(map[string][]byte),
+		locks: make(map[string]bool),
+	}
+}
+
+func (f *fakeWorkspaceStore) Lock(_ context.Context, name string) (func(context.Context) error, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.locks[name] {
+		return nil, fmt.Errorf("workspace %q is locked", name)
+	}
+	f.locks[name] = true
+	return func(_ context.Context) error {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		delete(f.locks, name)
+		return nil
+	}, nil
+}
+
+func (f *fakeWorkspaceStore) Load(_ context.Context, name string, paths []string) error {
+	f.mu.Lock()
+	data, ok := f.data[name]
+	f.mu.Unlock()
+	if !ok {
+		return nil // fresh workspace
+	}
+	gr, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	defer gr.Close()
+	return workspace.UnpackWhiteout(gr, "/")
+}
+
+func (f *fakeWorkspaceStore) Save(_ context.Context, name string, paths []string) error {
+	var buf bytes.Buffer
+	gw := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gw)
+	for _, root := range paths {
+		info, err := os.Stat(root)
+		if err != nil {
+			continue
+		}
+		if !info.IsDir() {
+			if err := fakeAddFile(tw, root); err != nil {
+				return err
+			}
+			continue
+		}
+		filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			fi, err := d.Info()
+			if err != nil {
+				return err
+			}
+			header, err := tar.FileInfoHeader(fi, "")
+			if err != nil {
+				return err
+			}
+			header.Name = p
+			if d.IsDir() {
+				header.Name += "/"
+			}
+			if err := tw.WriteHeader(header); err != nil {
+				return err
+			}
+			if d.IsDir() {
+				return nil
+			}
+			file, err := os.Open(p)
+			if err != nil {
+				return err
+			}
+			defer file.Close()
+			_, err = io.Copy(tw, file)
+			return err
+		})
+	}
+	tw.Close()
+	gw.Close()
+	f.mu.Lock()
+	f.data[name] = buf.Bytes()
+	f.mu.Unlock()
+	return nil
+}
+
+func fakeAddFile(tw *tar.Writer, path string) error {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	header, err := tar.FileInfoHeader(fi, "")
+	if err != nil {
+		return err
+	}
+	header.Name = path
+	if err := tw.WriteHeader(header); err != nil {
+		return err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = io.Copy(tw, f)
+	return err
+}
+
+func setupWithStore(t *testing.T, store WorkspaceStore) pb.ExecServiceClient {
+	t.Helper()
+	lis := bufconn.Listen(1024 * 1024)
+	t.Cleanup(func() { lis.Close() })
+
+	srv := grpc.NewServer()
+	Register(srv, store)
+	go func() { _ = srv.Serve(lis) }()
+	t.Cleanup(srv.Stop)
+
+	conn, err := grpc.NewClient("passthrough:///bufconn",
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+			return lis.DialContext(ctx)
+		}),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	)
+	if err != nil {
+		t.Fatalf("dialing bufconn: %v", err)
+	}
+	t.Cleanup(func() { conn.Close() })
+
+	return pb.NewExecServiceClient(conn)
+}
+
+func TestWorkspaceSaveAndLoad(t *testing.T) {
+	store := newFakeWorkspaceStore()
+	persistDir := filepath.Join(t.TempDir(), "persist")
+	os.MkdirAll(persistDir, 0o755)
+
+	// Session 1: create a file in the persist path.
+	client := setupWithStore(t, store)
+	stream, err := client.Exec(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Send(&pb.ExecRequest{
+		Request: &pb.ExecRequest_Start{Start: &pb.StartRequest{
+			Command:   []string{"sh", "-c", "echo hello > " + filepath.Join(persistDir, "test.txt")},
+			Workspace: "test-ws",
+			Persist:   []string{persistDir},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stream.CloseSend()
+
+	result := collectAll(t, stream)
+	if result.exitCode != 0 {
+		t.Fatalf("session 1: exit code = %d, stderr: %s", result.exitCode, result.stderr)
+	}
+
+	// Verify the store has data.
+	store.mu.Lock()
+	if _, ok := store.data["test-ws"]; !ok {
+		t.Fatal("workspace data not saved")
+	}
+	store.mu.Unlock()
+
+	// Delete the file on disk to simulate a fresh instance.
+	os.RemoveAll(persistDir)
+
+	// Session 2: read the file — it should have been restored from the workspace.
+	client2 := setupWithStore(t, store)
+	stream2, err := client2.Exec(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream2.Send(&pb.ExecRequest{
+		Request: &pb.ExecRequest_Start{Start: &pb.StartRequest{
+			Command:   []string{"cat", filepath.Join(persistDir, "test.txt")},
+			Workspace: "test-ws",
+			Persist:   []string{persistDir},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stream2.CloseSend()
+
+	result2 := collectAll(t, stream2)
+	if result2.exitCode != 0 {
+		t.Fatalf("session 2: exit code = %d, stderr: %s", result2.exitCode, result2.stderr)
+	}
+	if got := strings.TrimSpace(result2.stdout); got != "hello" {
+		t.Errorf("session 2: stdout = %q, want %q", got, "hello")
+	}
+}
+
+func TestWorkspaceNoChangesSkipsSave(t *testing.T) {
+	store := newFakeWorkspaceStore()
+	persistDir := filepath.Join(t.TempDir(), "persist")
+	os.MkdirAll(persistDir, 0o755)
+
+	// Session 1: create a file.
+	client := setupWithStore(t, store)
+	stream, err := client.Exec(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Send(&pb.ExecRequest{
+		Request: &pb.ExecRequest_Start{Start: &pb.StartRequest{
+			Command:   []string{"sh", "-c", "echo data > " + filepath.Join(persistDir, "file.txt")},
+			Workspace: "skip-ws",
+			Persist:   []string{persistDir},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stream.CloseSend()
+	collectAll(t, stream)
+
+	// Session 2: don't change anything — Save should still succeed.
+	client2 := setupWithStore(t, store)
+	stream2, err := client2.Exec(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream2.Send(&pb.ExecRequest{
+		Request: &pb.ExecRequest_Start{Start: &pb.StartRequest{
+			Command:   []string{"cat", filepath.Join(persistDir, "file.txt")},
+			Workspace: "skip-ws",
+			Persist:   []string{persistDir},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stream2.CloseSend()
+
+	result := collectAll(t, stream2)
+	if result.exitCode != 0 {
+		t.Fatalf("exit code = %d, stderr: %s", result.exitCode, result.stderr)
+	}
+	if got := strings.TrimSpace(result.stdout); got != "data" {
+		t.Errorf("stdout = %q, want %q", got, "data")
+	}
+}
+
+func TestWorkspaceInvalidName(t *testing.T) {
+	store := newFakeWorkspaceStore()
+
+	client := setupWithStore(t, store)
+	stream, err := client.Exec(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Send(&pb.ExecRequest{
+		Request: &pb.ExecRequest_Start{Start: &pb.StartRequest{
+			Command:   []string{"echo", "hi"},
+			Workspace: "../escape",
+			Persist:   []string{"/tmp"},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = stream.Recv()
+	if err == nil {
+		t.Fatal("expected error for invalid workspace name")
+	}
+	st, ok := status.FromError(err)
+	if !ok {
+		t.Fatalf("expected gRPC status error, got: %v", err)
+	}
+	if st.Code() != codes.InvalidArgument {
+		t.Errorf("error code = %v, want InvalidArgument", st.Code())
+	}
+}
+
+func TestWorkspaceMissingPersist(t *testing.T) {
+	store := newFakeWorkspaceStore()
+
+	client := setupWithStore(t, store)
+	stream, err := client.Exec(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Send(&pb.ExecRequest{
+		Request: &pb.ExecRequest_Start{Start: &pb.StartRequest{
+			Command:   []string{"echo", "hi"},
+			Workspace: "valid-name",
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = stream.Recv()
+	if err == nil {
+		t.Fatal("expected error for missing persist paths")
+	}
+	st, ok := status.FromError(err)
+	if !ok {
+		t.Fatalf("expected gRPC status error, got: %v", err)
+	}
+	if st.Code() != codes.InvalidArgument {
+		t.Errorf("error code = %v, want InvalidArgument", st.Code())
+	}
+}
+
+func TestWorkspaceWithVolumes(t *testing.T) {
+	store := newFakeWorkspaceStore()
+	persistDir := filepath.Join(t.TempDir(), "persist")
+	os.MkdirAll(persistDir, 0o755)
+
+	// Volume mount dir.
+	localDir := t.TempDir()
+	os.WriteFile(filepath.Join(localDir, "vol.txt"), []byte("from volume"), 0o644)
+	remoteDir := filepath.Join(t.TempDir(), "mounted")
+
+	client := setupWithStore(t, store)
+	stream, err := client.Exec(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Start with both workspace and volume.
+	if err := stream.Send(&pb.ExecRequest{
+		Request: &pb.ExecRequest_Start{Start: &pb.StartRequest{
+			Command: []string{"sh", "-c",
+				"cat " + filepath.Join(remoteDir, "vol.txt") + " > " + filepath.Join(persistDir, "saved.txt")},
+			Workspace: "vol-ws",
+			Persist:   []string{persistDir},
+			Volumes:   []*pb.VolumeMount{{RemotePath: remoteDir}},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Upload volume data.
+	r, err := volume.Pack(localDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Send(&pb.ExecRequest{
+		Request: &pb.ExecRequest_Upload{Upload: &pb.FileChunk{MountId: "0", Data: data}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Send(&pb.ExecRequest{
+		Request: &pb.ExecRequest_Upload{Upload: &pb.FileChunk{MountId: "0", Eof: true}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stream.CloseSend()
+
+	result := collectAll(t, stream)
+	if result.exitCode != 0 {
+		t.Fatalf("exit code = %d, stderr: %s", result.exitCode, result.stderr)
+	}
+
+	// Clean up and verify persistence in a new session.
+	os.RemoveAll(persistDir)
+
+	client2 := setupWithStore(t, store)
+	stream2, err := client2.Exec(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream2.Send(&pb.ExecRequest{
+		Request: &pb.ExecRequest_Start{Start: &pb.StartRequest{
+			Command:   []string{"cat", filepath.Join(persistDir, "saved.txt")},
+			Workspace: "vol-ws",
+			Persist:   []string{persistDir},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stream2.CloseSend()
+
+	result2 := collectAll(t, stream2)
+	if result2.exitCode != 0 {
+		t.Fatalf("session 2: exit code = %d, stderr: %s", result2.exitCode, result2.stderr)
+	}
+	if got := strings.TrimSpace(result2.stdout); got != "from volume" {
+		t.Errorf("stdout = %q, want %q", got, "from volume")
+	}
+}
+
+func TestWorkspaceProgressMessages(t *testing.T) {
+	store := newFakeWorkspaceStore()
+	persistDir := filepath.Join(t.TempDir(), "persist")
+	os.MkdirAll(persistDir, 0o755)
+
+	client := setupWithStore(t, store)
+	stream, err := client.Exec(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Send(&pb.ExecRequest{
+		Request: &pb.ExecRequest_Start{Start: &pb.StartRequest{
+			Command:   []string{"echo", "ok"},
+			Workspace: "progress-ws",
+			Persist:   []string{persistDir},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stream.CloseSend()
+
+	result := collectAll(t, stream)
+	if result.exitCode != 0 {
+		t.Fatalf("exit code = %d", result.exitCode)
+	}
+	if !strings.Contains(result.stderr, "Loading workspace progress-ws") {
+		t.Errorf("stderr missing load message, got: %q", result.stderr)
+	}
+	if !strings.Contains(result.stderr, "Saving workspace progress-ws") {
+		t.Errorf("stderr missing save message, got: %q", result.stderr)
+	}
+}
+
+func TestWorkspaceNoStoreIgnored(t *testing.T) {
+	// When no store is configured, workspace fields are silently ignored.
+	client := setup(t) // setup passes nil store
+	stream, err := client.Exec(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Send(&pb.ExecRequest{
+		Request: &pb.ExecRequest_Start{Start: &pb.StartRequest{
+			Command:   []string{"echo", "still works"},
+			Workspace: "ignored",
+			Persist:   []string{"/tmp"},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stream.CloseSend()
+
+	stdout, _, exitCode := collectOutput(t, stream)
+	if exitCode != 0 {
+		t.Errorf("exit code = %d, want 0", exitCode)
+	}
+	if got := strings.TrimSpace(stdout); got != "still works" {
+		t.Errorf("stdout = %q, want %q", got, "still works")
+	}
+}
+
+func TestWorkspaceDeletePersists(t *testing.T) {
+	store := newFakeWorkspaceStore()
+	persistDir := filepath.Join(t.TempDir(), "persist")
+	os.MkdirAll(persistDir, 0o755)
+
+	// Session 1: create two files.
+	client := setupWithStore(t, store)
+	stream, err := client.Exec(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Send(&pb.ExecRequest{
+		Request: &pb.ExecRequest_Start{Start: &pb.StartRequest{
+			Command: []string{"sh", "-c",
+				"echo keep > " + filepath.Join(persistDir, "keep.txt") +
+					" && echo remove > " + filepath.Join(persistDir, "remove.txt")},
+			Workspace: "del-ws",
+			Persist:   []string{persistDir},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stream.CloseSend()
+	result := collectAll(t, stream)
+	if result.exitCode != 0 {
+		t.Fatalf("session 1: exit code = %d, stderr: %s", result.exitCode, result.stderr)
+	}
+
+	// Wipe disk to simulate fresh instance.
+	os.RemoveAll(persistDir)
+
+	// Session 2: delete remove.txt.
+	client2 := setupWithStore(t, store)
+	stream2, err := client2.Exec(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream2.Send(&pb.ExecRequest{
+		Request: &pb.ExecRequest_Start{Start: &pb.StartRequest{
+			Command:   []string{"rm", filepath.Join(persistDir, "remove.txt")},
+			Workspace: "del-ws",
+			Persist:   []string{persistDir},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stream2.CloseSend()
+	result2 := collectAll(t, stream2)
+	if result2.exitCode != 0 {
+		t.Fatalf("session 2: exit code = %d, stderr: %s", result2.exitCode, result2.stderr)
+	}
+
+	// Wipe disk again.
+	os.RemoveAll(persistDir)
+
+	// Session 3: verify keep.txt exists and remove.txt is gone.
+	client3 := setupWithStore(t, store)
+	stream3, err := client3.Exec(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream3.Send(&pb.ExecRequest{
+		Request: &pb.ExecRequest_Start{Start: &pb.StartRequest{
+			Command: []string{"sh", "-c",
+				"cat " + filepath.Join(persistDir, "keep.txt") +
+					" && test ! -f " + filepath.Join(persistDir, "remove.txt") +
+					" && echo gone"},
+			Workspace: "del-ws",
+			Persist:   []string{persistDir},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stream3.CloseSend()
+
+	result3 := collectAll(t, stream3)
+	if result3.exitCode != 0 {
+		t.Fatalf("session 3: exit code = %d, stderr: %s", result3.exitCode, result3.stderr)
+	}
+	if !strings.Contains(result3.stdout, "keep") {
+		t.Errorf("stdout should contain 'keep', got: %q", result3.stdout)
+	}
+	if !strings.Contains(result3.stdout, "gone") {
+		t.Errorf("stdout should contain 'gone', got: %q", result3.stdout)
+	}
+}
+
+func TestWorkspaceLockConflict(t *testing.T) {
+	store := newFakeWorkspaceStore()
+	persistDir := filepath.Join(t.TempDir(), "persist")
+	os.MkdirAll(persistDir, 0o755)
+
+	// Pre-lock the workspace.
+	store.mu.Lock()
+	store.locks["locked-ws"] = true
+	store.mu.Unlock()
+
+	client := setupWithStore(t, store)
+	stream, err := client.Exec(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Send(&pb.ExecRequest{
+		Request: &pb.ExecRequest_Start{Start: &pb.StartRequest{
+			Command:   []string{"echo", "hi"},
+			Workspace: "locked-ws",
+			Persist:   []string{persistDir},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = stream.Recv()
+	if err == nil {
+		t.Fatal("expected error for locked workspace")
+	}
+	st, ok := status.FromError(err)
+	if !ok {
+		t.Fatalf("expected gRPC status error, got: %v", err)
+	}
+	if st.Code() != codes.FailedPrecondition {
+		t.Errorf("error code = %v, want FailedPrecondition", st.Code())
 	}
 }

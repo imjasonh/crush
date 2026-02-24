@@ -97,6 +97,32 @@ BAZ = "qux"
 		}
 	})
 
+	t.Run("workspace config", func(t *testing.T) {
+		path := filepath.Join(dir, "workspace.toml")
+		os.WriteFile(path, []byte(`
+[workspace]
+name = "myproject"
+persist = ["/root", "/workspace"]
+`), 0o644)
+
+		cfg, err := loadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Workspace.Name != "myproject" {
+			t.Fatalf("got name=%q, want %q", cfg.Workspace.Name, "myproject")
+		}
+		if len(cfg.Workspace.Persist) != 2 {
+			t.Fatalf("got %d persist entries, want 2", len(cfg.Workspace.Persist))
+		}
+		if cfg.Workspace.Persist[0] != "/root" {
+			t.Fatalf("got persist[0]=%q, want %q", cfg.Workspace.Persist[0], "/root")
+		}
+		if cfg.Workspace.Persist[1] != "/workspace" {
+			t.Fatalf("got persist[1]=%q, want %q", cfg.Workspace.Persist[1], "/workspace")
+		}
+	})
+
 	t.Run("env only passthrough", func(t *testing.T) {
 		path := filepath.Join(dir, "pass.toml")
 		os.WriteFile(path, []byte(`

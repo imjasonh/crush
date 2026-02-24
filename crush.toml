@@ -11,3 +11,7 @@ passthrough = ["LANG"]
 
 [env.set]
 FOO = "bar"
+
+# [workspace]
+# name = "myproject"
+# persist = ["/root", "/workspace"]

@@ -28,6 +28,7 @@ with ko using that base, and deploys to Cloud Run.
 - `internal/client/` -- Client-side gRPC helpers (dial, run one-shot commands, volume sync).
 - `internal/repl/` -- Interactive shell: raw terminal, PTY, signal forwarding.
 - `internal/volume/` -- Tar/untar and mtime-based change detection for volume sync.
+- `internal/workspace/` -- GCS-backed workspace persistence (lock, load, save).
 - `internal/auth/` -- Google ID token auth (idtoken or gcloud fallback).
 - `proto/crush/v1/exec.proto` -- Service definition. Regenerate with `buf generate`.
 
@@ -67,3 +68,31 @@ after applying changes to prevent echoing the same changes back.
 
 Conflict model: last-write-wins with no merge. See README for full
 limitations and data loss risks.
+
+## Workspace persistence
+
+Named workspaces (`--workspace` / `[workspace]` in crush.toml) persist
+designated paths to GCS across sessions.
+
+- `internal/workspace/` -- GCS store with advisory locking, incremental
+  save via manifest-based diffing.
+- `internal/config/` -- `WorkspaceConfig` with `Name` and `Persist`.
+- Server (`CRUSH_BUCKET` env) creates the store; Exec acquires lock,
+  loads workspace, runs command, saves workspace, releases lock.
+- Client threads `workspace` + `persist` into `StartRequest`.
+
+Storage layout in GCS (`workspaces/{name}/`):
+- `manifest.json` -- SHA-256 checksums for all persisted files.
+- `base.tar.gz` -- full baseline snapshot.
+- `delta.tar.gz` -- incremental changes since baseline (optional).
+
+Save behavior: diffs filesystem against manifest. If nothing changed,
+skips upload. Writes delta for additions/modifications and whiteout
+entries (`.wh.<basename>`, OCI/Docker convention) for deletions.
+Rebases (full base rewrite) when: first save, or a delta was applied
+during load (to prevent delta accumulation). `UnpackWhiteout` processes
+whiteout entries as file deletions during extraction.
+
+Lock: `locks/{name}.lock` with GCS generation-based preconditions.
+Stale locks (>1h) are auto-broken. Unlock uses `context.WithoutCancel`
+to survive stream cancellation.

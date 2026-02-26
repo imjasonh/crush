@@ -26,17 +26,19 @@ import (
 type ExecServer struct {
 	pb.UnimplementedExecServiceServer
 
-	// grpcServer is used to gracefully stop the server after an Exec
-	// call completes, ensuring the Cloud Run instance is replaced.
-	grpcServer *grpc.Server
+	// shutdown is called after an Exec completes to tear down the
+	// server, ensuring the Cloud Run instance is replaced.
+	shutdown func()
 
 	// used tracks whether Exec has already been called. Only one Exec
 	// is allowed per server lifetime.
 	used sync.Once
 }
 
-func Register(s *grpc.Server) {
-	pb.RegisterExecServiceServer(s, &ExecServer{grpcServer: s})
+func Register(s *grpc.Server, shutdown func()) *ExecServer {
+	es := &ExecServer{shutdown: shutdown}
+	pb.RegisterExecServiceServer(s, es)
+	return es
 }
 
 // mountInfo tracks a volume mount on the server side.
@@ -360,7 +362,7 @@ func (s *ExecServer) execPTY(
 		Response: &pb.ExecResponse_ExitStatus{ExitStatus: exitStatus},
 	})
 
-	go s.grpcServer.GracefulStop()
+	go s.shutdown()
 
 	return err
 }
@@ -480,9 +482,7 @@ func (s *ExecServer) execPipes(
 		Response: &pb.ExecResponse_ExitStatus{ExitStatus: exitStatus},
 	})
 
-	// Stop the gRPC server after the RPC completes so the Cloud Run
-	// instance is replaced with a fresh one for future requests.
-	go s.grpcServer.GracefulStop()
+	go s.shutdown()
 
 	return err
 }
